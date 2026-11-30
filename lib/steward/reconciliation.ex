@@ -4,16 +4,15 @@ defmodule Steward.Reconciliation do
   @moduledoc false
 
   import Ecto.Query
-
   import Oban.Validation, only: [validate_schema!: 2]
 
   import Steward.Oban,
-    only: [all_resource_jobs: 2, delete_deletable_jobs: 2, resource_job?: 2]
+    only: [all_resource_jobs: 2, delete_deletable_jobs: 2, resource_pk_from_job!: 1]
 
-  import Steward.Utils, only: [controller_from_string!: 1]
+  import Steward.Utils, only: [controller_from_string!: 1, safe_batch_apply: 3]
 
   alias Steward.Controller.Query
-  alias Steward.Reconciliation.Locking
+  alias Steward.Reconciliation.Batching
   alias Steward.Reconciliation.Plan
   alias Steward.Resource
   alias Steward.Spec
@@ -35,7 +34,7 @@ defmodule Steward.Reconciliation do
     opts =
       Keyword.merge(
         [
-          reconcile_batch_size: 10,
+          reconcile_batch_size: 50,
           reconciliation_error_backoff: @default_reconciliation_error_backoff,
           raise_errors: false
         ],
@@ -107,54 +106,97 @@ defmodule Steward.Reconciliation do
   end
 
   defp reconcile_batch(oban, steward, scope, opts) do
-    case Locking.claim_batch(steward, scope, opts) do
+    case Batching.claim_batch(steward, scope, opts) do
       {0, []} ->
         0
 
       {count, batch} ->
         try do
-          do_reconcile_batch(oban, steward, batch, opts)
+          execute_plan(oban, build_plan(oban, steward, batch, opts))
         rescue
-          # Errors of single resources are handled in `reconcile_resource/5`. Anything raised
-          # here affects the whole batch (e.g. an unknown controller or a database error), so
+          # Errors of single resources are handled in `spec_resource/6`. Anything raised here
+          # affects the whole batch (e.g. an unknown controller, a raising `load/1`, or a
+          # database error), so
           # the whole batch is rescheduled after the backoff, and the reconciliation run ends.
           e ->
-            Locking.backoff_batch(steward, batch, opts)
+            Batching.backoff_batch(steward, batch, opts)
             reraise e, __STACKTRACE__
         else
-          _ -> Locking.release_batch(steward, batch)
+          _ -> Batching.release_batch(steward, batch)
         end
 
         count
     end
   end
 
-  defp do_reconcile_batch(oban, steward, batch, opts) do
-    existing_jobs = all_resource_jobs(oban, batch)
+  defp build_plan(oban, steward, batch, opts) do
+    existing_jobs_by_resource =
+      Enum.group_by(all_resource_jobs(oban, batch), &resource_pk_from_job!/1)
 
-    {desired_jobs, existing_jobs} =
-      Enum.reduce(batch, {[], []}, fn resource, {desired_acc, existing_acc} ->
-        # Only pass resource's own jobs to spec/3.
-        existing_jobs = Enum.filter(existing_jobs, &resource_job?(&1, resource))
+    {desired_jobs, existing_jobs, newly_cancelled_resources} =
+      Enum.reduce(
+        Enum.group_by(batch, & &1.controller),
+        {[], [], []},
+        &plan_controller(steward, &1, &2, existing_jobs_by_resource, opts)
+      )
 
-        controller = controller_from_string!(resource.controller)
+    if newly_cancelled_resources != [] do
+      Batching.cancel_batch(steward, newly_cancelled_resources)
+    end
 
-        case reconcile_resource(steward, controller, resource, existing_jobs, opts) do
-          {:ok, desired_jobs} -> {desired_acc ++ desired_jobs, existing_acc ++ existing_jobs}
-          :error -> {desired_acc, existing_acc}
-        end
-      end)
-
-    plan = Plan.plan(desired_jobs, existing_jobs)
-
-    execute(oban, plan)
+    Plan.plan(desired_jobs, existing_jobs)
   end
 
-  defp reconcile_resource(steward, controller, resource, existing_jobs, opts) do
+  defp plan_controller(
+         steward,
+         {controller_name, resources},
+         acc,
+         existing_jobs_by_resource,
+         opts
+       ) do
+    controller = controller_from_string!(controller_name)
+    resources_with_objects = load(controller, resources)
+
+    Enum.reduce(resources_with_objects, acc, fn {resource, loaded}, acc ->
+      resource_jobs = Map.get(existing_jobs_by_resource, {resource.controller, resource.id}, [])
+
+      plan_resource(steward, controller, resource, loaded, resource_jobs, acc, opts)
+    end)
+  end
+
+  defp plan_resource(_, _, _, :previously_cancelled, resource_jobs, acc, _opts) do
+    {desired, existing, cancelled} = acc
+    {desired, existing ++ resource_jobs, cancelled}
+  end
+
+  defp plan_resource(_, _, resource, :cancel, resource_jobs, acc, _opts) do
+    {desired, existing, cancelled} = acc
+    {desired, existing ++ resource_jobs, [resource | cancelled]}
+  end
+
+  defp plan_resource(steward, controller, resource, {:ok, object}, resource_jobs, acc, opts) do
+    {desired, existing, cancelled} = acc
+
+    case spec_resource(steward, controller, resource, object, resource_jobs, opts) do
+      {:ok, desired_jobs} -> {desired ++ desired_jobs, existing ++ resource_jobs, cancelled}
+      :error -> {desired, existing, cancelled}
+    end
+  end
+
+  defp load(controller, resources) do
+    {cancelled, active} = Enum.split_with(resources, &Resource.cancelled?/1)
+
+    controller
+    |> safe_batch_apply(:load, active)
+    |> then(&Enum.zip(active, &1))
+    |> Kernel.++(Enum.map(cancelled, &{&1, :previously_cancelled}))
+  end
+
+  defp spec_resource(steward, controller, resource, object, existing_jobs, opts) do
     meta = %{steward: steward, controller: controller, resource: resource}
 
     Telemetry.span([:reconciliation, :resource], meta, fn ->
-      {{:ok, desired_resource_jobs_from_spec(controller, resource, existing_jobs)}, meta}
+      {{:ok, do_spec_resource(controller, resource, object, existing_jobs)}, meta}
     end)
   rescue
     e ->
@@ -168,27 +210,14 @@ defmodule Steward.Reconciliation do
       end
   end
 
-  defp desired_resource_jobs_from_spec(controller, resource, existing_jobs) do
-    if Resource.cancelled?(resource) do
-      []
-    else
-      case controller.load(resource) do
-        {:ok, loaded_object} ->
-          controller.workers()
-          |> Enum.reduce(Spec.new(), & &1.spec(&2, loaded_object, existing_jobs))
-          |> Map.fetch!(:jobs)
-          |> Enum.map(&Plan.desired(resource, &1))
-
-        :cancel ->
-          # Directly mark as cancelled (without schedule) as jobs will be cancelled within
-          # the current run.
-          mark_resource_cancelled(controller, resource)
-          []
-      end
-    end
+  defp do_spec_resource(controller, resource, object, existing_jobs) do
+    controller.workers()
+    |> Enum.reduce(Spec.new(), & &1.spec(&2, object, existing_jobs))
+    |> Map.fetch!(:jobs)
+    |> Enum.map(&Plan.desired(resource, &1))
   end
 
-  defp execute(oban, actions) do
+  defp execute_plan(oban, actions) do
     insert_jobs(oban, for({:insert, changeset} <- actions, do: changeset))
     delete_jobs(oban, for({:delete, job} <- actions, do: job.id))
     for {:update, job, desired} <- actions, do: update_job!(oban, job, desired)
@@ -241,17 +270,6 @@ defmodule Steward.Reconciliation do
     |> Query.resource(resource)
     |> Query.schedule(now, DateTime.add(now, backoff, :millisecond))
     |> Query.record_reconciliation_error(exception, stacktrace)
-    |> Query.touch(now)
-    |> repo(controller).update_all([])
-  end
-
-  # Sets `cancelled_at` without scheduling the resource.
-  defp mark_resource_cancelled(controller, resource) do
-    now = DateTime.utc_now()
-
-    controller
-    |> Query.resource(resource)
-    |> Query.cancel(now)
     |> Query.touch(now)
     |> repo(controller).update_all([])
   end

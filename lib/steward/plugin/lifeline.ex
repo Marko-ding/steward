@@ -4,7 +4,7 @@ defmodule Steward.Plugin.Lifeline do
   @moduledoc false
 
   # Rescues resources stuck in `:reconciling`, e.g. after a node crashed between claiming and
-  # releasing them (see `Steward.Reconciliation.Locking`). Without it, such resources would
+  # releasing them (see `Steward.Reconciliation.Batching`). Without it, such resources would
   # never be reconciled again, as only `:scheduled` resources are claimed.
 
   use GenServer
@@ -62,7 +62,7 @@ defmodule Steward.Plugin.Lifeline do
   #
   # A reconciliation that merely took longer than the timeout is not aborted. When it
   # finishes, releasing the resource is a no-op, as it's no longer `:reconciling` (see
-  # `Steward.Reconciliation.Locking.release_batch/2`), and the resource is reconciled again.
+  # `Steward.Reconciliation.Batching.release_batch/2`), and the resource is reconciled again.
   @spec rescue_all_stuck(module, keyword) :: non_neg_integer
   def rescue_all_stuck(steward, opts \\ []) do
     %{repo: repo, table: table, prefix: prefix} = steward.__steward_config__()

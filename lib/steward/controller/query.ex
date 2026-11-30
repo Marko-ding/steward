@@ -14,12 +14,19 @@ defmodule Steward.Controller.Query do
   # Base queries
 
   @doc false
+  @spec resources_base(module) :: Ecto.Query.t()
+  def resources_base(steward) do
+    %{table: table, prefix: prefix} = steward.__steward_config__()
+
+    put_query_prefix(from(r in {table, Resource}), prefix)
+  end
+
+  @doc false
   @spec resources(module) :: Ecto.Query.t()
   def resources(controller) do
-    %{table: table, prefix: prefix} = controller.__steward__().__steward_config__()
-
-    from(r in {table, Resource}, where: r.controller == ^controller_to_string!(controller))
-    |> put_query_prefix(prefix)
+    controller.__steward__()
+    |> resources_base()
+    |> where([r], r.controller == ^controller_to_string!(controller))
   end
 
   @doc false

@@ -36,6 +36,19 @@ defmodule Steward.Utils do
               __STACKTRACE__
   end
 
+  @spec safe_batch_apply(module, atom, list) :: list
+  def safe_batch_apply(_, _, []), do: []
+
+  def safe_batch_apply(m, f, l) do
+    result = apply(m, f, [l])
+
+    if not is_list(result) or length(result) != length(l) do
+      raise "#{inspect(m)}.#{f}/1 must return a list with one result per resource"
+    end
+
+    result
+  end
+
   # 32-bit portable hash as lowercase hex. `:erlang.phash2/2` is stable across nodes and
   # OTP releases and independent of map order.
   @spec hash(term) :: String.t()

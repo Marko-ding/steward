@@ -44,7 +44,7 @@ defmodule Steward.TestUtils do
     MockController
     |> stub(:__steward__, fn -> Steward.TestSteward end)
     |> stub(:__steward_controller_config__, fn -> %{reconcile_interval: :infinity} end)
-    |> stub(:load, fn resource -> {:ok, resource} end)
+    |> stub(:load, fn resources -> Enum.map(resources, &{:ok, &1}) end)
     |> stub(:workers, fn -> [MockWorker] end)
   end
 

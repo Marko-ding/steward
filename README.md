@@ -153,17 +153,29 @@ defmodule MyApp.OrderController do
     steward: MyApp.Steward,
     reconcile_interval: :timer.hours(24)
 
+  import Ecto.Query
+
   @impl Steward.Controller
   def workers, do: [MyApp.Steward.FulfillOrderWorker]
 
   @impl Steward.Controller
-  def load(%Steward.Resource{} = resource) do
-    case MyApp.Orders.get!(resource.id) do
-      # Returning :cancel stops reconciliation of the resource object.
-      %{state: :cancelled} -> :cancel
-      # The loaded object, passed to the workers' spec/3 and perform/2.
-      order -> {:ok, order}
-    end
+  def load(resources) do
+    orders =
+      from(o in MyApp.Order,
+        where: o.id in ^Enum.map(resources, & &1.id),
+        select: {u.id, u}
+      )
+      |> Repo.all()
+      |> Map.new()
+
+    Enum.map(resources, fn %{id: order_id} ->
+      case Map.get(orders, order_id) do
+        # Returning :cancel stops reconciliation of the resource object.
+        %{state: :cancelled} -> :cancel
+        # The loaded object, passed to the workers' spec/3 and perform/2.
+        order -> {:ok, order}
+      end
+    end)
   end
 end
 ```

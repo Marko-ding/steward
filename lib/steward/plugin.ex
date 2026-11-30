@@ -21,18 +21,18 @@ defmodule Steward.Plugin do
 
       config :my_app, Oban,
         repo: MyApp.Repo,
-        plugins: [{MyApp.Steward, reconcile_batch_size: 10}]
+        plugins: [{MyApp.Steward, reconcile_batch_size: 100}]
 
     * `:reconcile_poll_interval` - how often to check for due resources, in milliseconds.
       Defaults to `30_000`. While reconciliation runs fail as a whole (e.g. the database is
       unavailable), the interval doubles after each failed run, up to 10 minutes, and is
       reset after the next successful run.
-    * `:reconcile_batch_size` - resources reconciled per poll. Defaults to `10`.
+    * `:reconcile_batch_size` - resources reconciled per batch. Defaults to `50`.
     * `:reconciliation_error_backoff` - how long after a failed reconciliation (i.e.
-      `c:Steward.Controller.load/1` or `c:Steward.Worker.spec/3` raised) a resource is
-      reconciled again, in milliseconds. The error is stored in the resource's
-      `:reconciliation_error` field. Errors affecting a whole batch of resources back off
-      the whole batch, without storing the error. Defaults to 1 hour.
+      `c:Steward.Worker.spec/3` raised) a resource is reconciled again, in milliseconds.
+      The error is stored in the resource's `:reconciliation_error` field. Errors affecting a
+      whole batch of resources, e.g. raised by `c:Steward.Controller.load/1`, back off the
+      whole batch, without storing the error. Defaults to 1 hour.
     * `:prune_poll_interval` - how often to prune, in milliseconds. Defaults to `30_000`.
     * `:prune_batch_size` - resources pruned per batch. Defaults to `500`.
     * `:prune_max_age` - how long after cancellation a resource's jobs are deleted, in

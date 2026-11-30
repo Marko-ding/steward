@@ -7,5 +7,5 @@ defmodule Steward.TestController do
   def workers, do: []
 
   @impl true
-  def load(resource), do: {:ok, resource}
+  def load(resources), do: Enum.map(resources, &{:ok, &1})
 end

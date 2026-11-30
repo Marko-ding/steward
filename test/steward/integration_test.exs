@@ -29,11 +29,13 @@ defmodule Steward.IntegrationTest do
       do: [Steward.IntegrationTest.ReminderWorker, Steward.IntegrationTest.FulfillWorker]
 
     @impl true
-    def load(resource) do
-      case Orders.get(resource.id) do
-        nil -> :cancel
-        order -> {:ok, order}
-      end
+    def load(resources) do
+      Enum.map(resources, fn resource ->
+        case Orders.get(resource.id) do
+          nil -> :cancel
+          order -> {:ok, order}
+        end
+      end)
     end
   end
 

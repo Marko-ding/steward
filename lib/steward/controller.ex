@@ -43,7 +43,7 @@ defmodule Steward.Controller do
 
   import Ecto.Query
   import Oban.Validation, only: [validate_schema!: 2]
-  import Steward.Utils, only: [controller_to_string!: 1]
+  import Steward.Utils, only: [controller_to_string!: 1, safe_batch_apply: 3]
   alias Steward.Controller.Query
   alias Steward.Resource
   alias Steward.ResourceAlreadyPrunedError
@@ -74,22 +74,22 @@ defmodule Steward.Controller do
   @callback workers() :: [module]
 
   @doc """
-  Called with the resource before reconciliation and processing.
+  Called with resources before reconciliation and processing.
 
-  Returns `{:ok, object}` with arbitrary domain data, e.g. the domain entity the resource
-  corresponds to. The loaded object is passed to `c:Steward.Worker.spec/3`,
-  `c:Steward.Worker.perform/2`, and to the function given to `Steward.Controller.process_resource/4`.
-  Include the resource (or parts of it, like its `:meta`) in the loaded object if these need it.
+  Returns a list with one result per resource, in the order of the given resources. Return
+  `{:ok, object}` with arbitrary domain data, e.g. the domain entity the resource corresponds
+  to. The loaded object is passed to `c:Steward.Worker.spec/3`, `c:Steward.Worker.perform/2`,
+  and to the function given to `Steward.Controller.process_resource/4`.
 
-  Return `:cancel` if the given resource is not relevant anymore and should be removed from
-  the reconciliation loop. Its pending jobs are deleted, yet currently executing jobs continue
+  Return `:cancel` if a resource is not relevant anymore and should be removed from the
+  reconciliation loop. Its pending jobs are deleted, yet currently executing jobs continue
   to run.
 
-  Implementation should ideally be pure and must be free of side effects on Steward resources,
-  e.g. no calls to `schedule_resource!/2`.
+  Implementation should be pure and must be free of side effects on Steward resources, including
+  no calls to `schedule_resource!/2`.
   """
   @doc since: "0.1.0"
-  @callback load(Steward.Resource.t()) :: {:ok, object} | :cancel
+  @callback load([Steward.Resource.t()]) :: [{:ok, object} | :cancel]
 
   defmacro __using__(opts) do
     # Expand aliases (e.g. the `:steward` module) as if inside a function, so they become
@@ -298,7 +298,7 @@ defmodule Steward.Controller do
   `fun` receives the loaded object (see `c:load/1`) and returns `{schedule?, result}`. When `schedule?`
   is true, the resource is scheduled for reconciliation. `result` is returned.
 
-  If `c:Steward.Controller.load/1` returns `:cancel`, `fun` is not called and this function
+  If `c:Steward.Controller.load/1` returns `:cancel` for the resource, `fun` is not called and this function
   returns `:cancelled`. The resource is cancelled and the resource's next reconciliation
   will delete its pending jobs.
 
@@ -364,7 +364,7 @@ defmodule Steward.Controller do
   defp do_process_resource(controller, resource, fun, opts) do
     schedule_on_error? = Keyword.get(opts, :schedule_on_error, true)
 
-    case controller.load(resource) do
+    case load_one(controller, resource) do
       {:ok, loaded_object} ->
         {schedule?, result} =
           try do
@@ -510,6 +510,11 @@ defmodule Steward.Controller do
     raise ResourceNotFoundError,
           "#{controller_to_string!(controller)}: " <>
             "resource #{inspect(resource_id(resource_or_id))} not found"
+  end
+
+  defp load_one(controller, resource) do
+    [loaded] = safe_batch_apply(controller, :load, [resource])
+    loaded
   end
 
   defp repo(controller), do: controller.__steward__().__steward_config__().repo

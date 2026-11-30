@@ -15,8 +15,19 @@
 - `c:Steward.Controller.load/1` returns `{:ok, object}` with arbitrary domain data instead
   of a resource with its `:object` field filled.
 
+- `c:Steward.Controller.load/1` loads a list of resources and returns a list of results in
+  the same order. The reconciliation calls it once per batch and controller.
+
 - `Steward.Plugin` polls every 30 seconds by default: `:reconcile_poll_interval` was `5_000`,
   `:lifeline_poll_interval` and `:prune_poll_interval` were `60_000`.
+
+- Reconciliation loads all resources of a batch before calling `c:Steward.Worker.spec/3`.
+  Errors raised by `c:Steward.Controller.load/1` fail the whole batch instead of the single
+  resource, and are no longer stored on the resource. The
+  `[:steward, :reconciliation, :resource]` telemetry span no longer covers loading.
+
+- `Steward.Plugin` reconciles batches of 50 resources by default: `:reconcile_batch_size` was
+  `10`.
 
 ## [0.1.0] - 2026-11-17
 

@@ -192,7 +192,7 @@ defmodule Steward.ControllerTest do
     test "calls fun with the loaded object and returns its result" do
       resource = insert_idle_resource()
       resource_id = resource.id
-      expect(MockController, :load, fn %{id: ^resource_id} -> {:ok, :loaded} end)
+      expect(MockController, :load, fn [%{id: ^resource_id}] -> [{:ok, :loaded}] end)
 
       assert {:ok, :some_value} =
                Controller.process_resource(MockController, resource, fn :loaded ->
@@ -262,9 +262,9 @@ defmodule Steward.ControllerTest do
       refute scheduled?(resource)
     end
 
-    test "cancels the resource and returns :cancelled when load/1 returns :cancel" do
+    test "cancels the resource and returns :cancelled when load/1 loads it as :cancel" do
       resource = insert_idle_resource()
-      expect(MockController, :load, fn _ -> :cancel end)
+      expect(MockController, :load, fn [_] -> [:cancel] end)
 
       assert :cancelled =
                Controller.process_resource(MockController, resource, fn _ ->

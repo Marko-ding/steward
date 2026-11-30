@@ -117,10 +117,10 @@ defmodule Steward.ReconciliationTest do
       refute resource.reconciliation_due_at
     end
 
-    test "cancels the resource and deletes its jobs when load/1 returns :cancel" do
+    test "cancels the resource and deletes its jobs when load/1 loads it as :cancel" do
       resource = insert_resource()
       insert_job(resource, %{state: "scheduled"})
-      expect(MockController, :load, fn _ -> :cancel end)
+      expect(MockController, :load, fn [_] -> [:cancel] end)
 
       {:ok, _} = reconcile()
 
@@ -318,6 +318,17 @@ defmodule Steward.ReconciliationTest do
     end
   end
 
+  # Asserts the resources are rescheduled after the default `:reconciliation_error_backoff` of
+  # 1 hour, plus up to 10% jitter, without storing the error.
+  defp assert_batch_backed_off(resources) do
+    for resource <- resources do
+      resource = reload(resource)
+      assert resource.reconciliation_state == :scheduled
+      assert_between(resource.reconciliation_due_at, from_now(59, :minute), from_now(67, :minute))
+      refute resource.reconciliation_error
+    end
+  end
+
   describe "reconcile_all_due/3 callback errors" do
     setup do
       failing = insert_resource()
@@ -353,18 +364,13 @@ defmodule Steward.ReconciliationTest do
       |> Steward.TestRepo.update!()
     end
 
-    test "handles errors raised by load/1", ctx do
-      stub(MockController, :load, fn resource ->
-        if resource.id == ctx.failing.id, do: raise("load failed"), else: {:ok, resource}
-      end)
+    test "backs off the whole batch on errors raised by load/1", ctx do
+      stub(MockController, :load, fn _resources -> raise "load failed" end)
 
-      stub_spec(&Spec.schedule(&1, MockWorker, %{}))
+      :error = reconcile()
 
-      # Failed resources are counted, too.
-      {:ok, 2} = reconcile()
-
-      assert_failed(ctx.failing, ctx.failing_job, "load failed")
-      assert_reconciled(ctx.healthy)
+      assert_batch_backed_off([ctx.failing, ctx.healthy])
+      assert [%{state: "scheduled"}] = resource_jobs(ctx.failing)
     end
 
     test "handles errors raised by spec/3", ctx do
@@ -419,21 +425,73 @@ defmodule Steward.ReconciliationTest do
 
       :error = reconcile()
 
-      for resource <- [ctx.failing, ctx.healthy, unknown] do
-        resource = reload(resource)
-        assert resource.reconciliation_state == :scheduled
-        # Plus up to 10% jitter.
-        assert_between(
-          resource.reconciliation_due_at,
-          from_now(59, :minute),
-          from_now(67, :minute)
-        )
-
-        refute resource.reconciliation_error
-      end
+      assert_batch_backed_off([ctx.failing, ctx.healthy, unknown])
 
       # Jobs are untouched.
       assert [%{state: "scheduled"}] = resource_jobs(ctx.failing)
+    end
+  end
+
+  describe "reconcile_all_due/3 loading" do
+    test "loads all resources of the batch in one call" do
+      resources = [insert_resource(), insert_resource()]
+      ids = Enum.map(resources, & &1.id)
+
+      expect(MockController, :load, fn loaded ->
+        assert Enum.sort(Enum.map(loaded, & &1.id)) == Enum.sort(ids)
+        Enum.map(loaded, &{:ok, &1})
+      end)
+
+      stub_spec(&Spec.schedule(&1, MockWorker, %{}))
+
+      {:ok, 2} = reconcile()
+
+      for resource <- resources do
+        assert reload(resource).reconciliation_state == :idle
+        assert [_job] = resource_jobs(resource)
+      end
+    end
+
+    test "doesn't load cancelled resources" do
+      cancelled = insert_resource(%{cancelled_at: from_now(-1)})
+      %{id: id} = insert_resource()
+
+      expect(MockController, :load, fn [%{id: ^id} = resource] -> [{:ok, resource}] end)
+
+      {:ok, 2} = reconcile()
+
+      assert reload(cancelled).reconciliation_state == :idle
+    end
+
+    test "matches results to resources by position" do
+      cancelled = insert_resource()
+      kept = insert_resource()
+      insert_job(cancelled, %{state: "scheduled"})
+
+      stub(MockController, :load, fn resources ->
+        Enum.map(resources, &if(&1.id == cancelled.id, do: :cancel, else: {:ok, &1}))
+      end)
+
+      stub_spec(&Spec.schedule(&1, MockWorker, %{}))
+
+      {:ok, 2} = reconcile()
+
+      assert reload(cancelled).cancelled_at
+      assert [] = resource_jobs(cancelled)
+      refute reload(kept).cancelled_at
+      assert [_job] = resource_jobs(kept)
+    end
+
+    test "backs off the whole batch when the result has the wrong length" do
+      resources = [insert_resource(), insert_resource()]
+
+      stub(MockController, :load, fn [resource | _] -> [{:ok, resource}] end)
+
+      assert_raise RuntimeError, ~r/must return a list with one result per resource/, fn ->
+        reconcile(raise_errors: true)
+      end
+
+      assert_batch_backed_off(resources)
     end
   end
 
@@ -480,7 +538,7 @@ defmodule Steward.ReconciliationTest do
     test "emits a resource exception event", %{ref: ref} do
       %{id: id} = insert_resource()
 
-      stub(MockController, :load, fn _resource -> raise "load failed" end)
+      stub(MockWorker, :spec, fn _, _, _ -> raise "spec failed" end)
 
       {:ok, _} = reconcile()
 
@@ -488,7 +546,7 @@ defmodule Steward.ReconciliationTest do
                        %{
                          resource: %{id: ^id},
                          kind: :error,
-                         reason: %RuntimeError{message: "load failed"},
+                         reason: %RuntimeError{message: "spec failed"},
                          stacktrace: [_ | _]
                        }}
     end

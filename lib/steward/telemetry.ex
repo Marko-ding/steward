@@ -10,13 +10,13 @@ defmodule Steward.Telemetry do
       which reconciles all due resources in batches. Metadata: `:oban`, `:steward`.
       `:stop` carries `:batch_count` and `:resource_count` measurements. An `:exception`
       event means a whole batch failed (e.g. a resource's controller no longer exists,
-      or a database error).
+      loading the resources raised, or a database error).
 
     * `[:steward, :reconciliation, :resource, :start | :stop | :exception]` - a single
-      resource, i.e. its `c:Steward.Controller.load/1` and its workers'
-      `c:Steward.Worker.spec/3` calls. Metadata: `:steward`, `:controller`, `:resource`.
-      An `:exception` event means the resource's reconciliation failed and was rescheduled
-      after the `:reconciliation_error_backoff`; the error is also stored on the resource.
+      resource, i.e. its workers' `c:Steward.Worker.spec/3` calls. Metadata: `:steward`,
+      `:controller`, `:resource`. An `:exception` event means the resource's reconciliation
+      failed and was rescheduled after the `:reconciliation_error_backoff`; the error is also
+      stored on the resource.
 
   ## Lifeline
 

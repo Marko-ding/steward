@@ -31,7 +31,7 @@ defmodule Steward.WorkerTest do
     test "calls perform/2 with the job and the loaded object", %{resource: resource} do
       job = job(resource)
       resource_id = resource.id
-      expect(MockController, :load, fn %{id: ^resource_id} -> {:ok, :loaded} end)
+      expect(MockController, :load, fn [%{id: ^resource_id}] -> [{:ok, :loaded}] end)
       expect(MockWorker, :perform, fn ^job, :loaded -> :ok end)
 
       assert Steward.Worker.perform(job) == :ok
@@ -87,8 +87,8 @@ defmodule Steward.WorkerTest do
       assert Steward.Worker.perform(job(resource)) == {:cancel, :resource_cancelled}
     end
 
-    test "cancels the job and the resource when load/1 returns :cancel", %{resource: resource} do
-      expect(MockController, :load, fn _ -> :cancel end)
+    test "cancels the job and the resource when load/1 loads it as :cancel", %{resource: resource} do
+      expect(MockController, :load, fn [_] -> [:cancel] end)
 
       assert Steward.Worker.perform(job(resource)) == {:cancel, :resource_cancelled}
 
