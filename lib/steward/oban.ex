@@ -16,6 +16,16 @@ defmodule Steward.Oban do
   # Public API
 
   @doc """
+  Returns whether the given term is a job managed by Steward, i.e. a job scheduled through
+  a `c:Steward.Worker.spec/3`, as opposed to one inserted by hand.
+  """
+  @doc since: "0.1.0"
+  defguard is_steward_job(job)
+           when is_struct(job, Oban.Job) and is_map(job.meta) and
+                  is_map_key(job.meta, "steward_controller") and
+                  is_map_key(job.meta, "steward_resource_id")
+
+  @doc """
   Fetches all jobs for a given resource.
   """
   @doc since: "0.1.0"

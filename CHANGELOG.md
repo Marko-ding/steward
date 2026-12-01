@@ -10,6 +10,11 @@
 - `Steward.Controller.create_resource/3` and `Steward.Controller.upsert_resource/3` accept
   `schedule: false` to create an idle resource, or leave an existing one unscheduled.
 
+- `c:Oban.Worker.perform/1` of a `Steward.Worker` is overridable, so workers can also process
+  plain Oban jobs inserted by hand. Forward Steward-managed jobs to `super/1`.
+
+- `Steward.Oban.is_steward_job/1` guard tells Steward-managed jobs apart from plain jobs.
+
 ### Changed
 
 - `c:Steward.Controller.load/1` returns `{:ok, object}` with arbitrary domain data instead

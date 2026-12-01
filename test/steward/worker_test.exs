@@ -1,5 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 
+defmodule Steward.WorkerTest.OverridingWorker do
+  use Steward.Worker
+  require Steward.Oban
+
+  @impl Oban.Worker
+  def perform(job) when Steward.Oban.is_steward_job(job), do: super(job)
+  def perform(job), do: {:ok, {:plain, job.args}}
+
+  @impl Steward.Worker
+  def spec(spec, _object, _jobs), do: spec
+
+  @impl Steward.Worker
+  def perform(_job, object), do: {:ok, {:managed, object}}
+end
+
 defmodule Steward.WorkerTest do
   use Steward.DataCase
   alias Steward.MockController
@@ -101,6 +116,25 @@ defmodule Steward.WorkerTest do
       resource = %Steward.Resource{controller: "Steward.MockController", id: Ecto.UUID.generate()}
 
       assert Steward.Worker.perform(job(resource)) == {:cancel, :resource_not_found}
+    end
+  end
+
+  describe "overriding perform/1" do
+    alias Steward.WorkerTest.OverridingWorker
+
+    test "super/1 processes Steward jobs with the loaded object", %{resource: resource} do
+      job = job(resource, %{worker: Oban.Worker.to_string(OverridingWorker)})
+      expect(MockController, :load, fn [_] -> [{:ok, :loaded}] end)
+
+      assert OverridingWorker.perform(job) == {:ok, {:managed, :loaded}}
+      assert scheduled?(resource)
+    end
+
+    test "processes plain jobs without Steward", %{resource: resource} do
+      job = %Oban.Job{worker: Oban.Worker.to_string(OverridingWorker), args: %{"a" => 1}}
+
+      assert OverridingWorker.perform(job) == {:ok, {:plain, %{"a" => 1}}}
+      refute scheduled?(resource)
     end
   end
 end

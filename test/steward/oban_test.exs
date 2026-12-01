@@ -11,6 +11,27 @@ defmodule Steward.ObanTest do
     :ok
   end
 
+  describe "is_steward_job/1" do
+    require Steward.Oban
+
+    defp steward_job?(job) when Steward.Oban.is_steward_job(job), do: true
+    defp steward_job?(_job), do: false
+
+    test "matches jobs carrying Steward's meta" do
+      meta = %{"steward_controller" => "Elixir.Ctrl", "steward_resource_id" => 1}
+      assert steward_job?(%Oban.Job{meta: meta})
+      assert Steward.Oban.is_steward_job(%Oban.Job{meta: meta})
+    end
+
+    test "rejects plain jobs and other terms" do
+      refute steward_job?(%Oban.Job{meta: %{}})
+      refute steward_job?(%Oban.Job{meta: %{"steward_controller" => "Elixir.Ctrl"}})
+      refute steward_job?(%Oban.Job{meta: nil})
+      refute steward_job?(%{meta: %{"steward_controller" => "C", "steward_resource_id" => 1}})
+      refute steward_job?(nil)
+    end
+  end
+
   describe "build_job_changeset/5" do
     # Exercises Oban's own uniqueness check, which `Oban.insert/2` runs (unlike `insert_all/2`
     # with the Basic engine).

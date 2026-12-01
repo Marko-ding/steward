@@ -68,6 +68,17 @@ defmodule Steward.Worker do
   Scheduled jobs may be changed outside of Steward, e.g. rescheduled through Oban Web.
   Steward keeps such changes per field until the desired value for that field changes,
   i.e. until the spec asks for something new.
+
+  ## Manual jobs
+
+  You may still enqueue your workers as ordinary Oban jobs with custom args. Override the
+  `perform/1` callback and forward Steward-managed jobs to super/1.
+
+      require Steward.Oban
+
+      @impl Oban.Worker
+      def perform(job) when Steward.Oban.is_steward_job(job), do: super(job)
+      def perform(job), do: do_plain_thing(job.args)
   """
   @doc since: "0.1.0"
   @callback spec(Steward.Spec.t(), Steward.Controller.object(), [Oban.Job.t()]) ::
@@ -112,6 +123,8 @@ defmodule Steward.Worker do
 
       defp schedule(spec, args \\ %{}, opts \\ []),
         do: Spec.schedule(spec, __MODULE__, args, opts)
+
+      defoverridable perform: 1
     end
   end
 
