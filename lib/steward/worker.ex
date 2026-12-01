@@ -74,10 +74,10 @@ defmodule Steward.Worker do
   You may still enqueue your workers as ordinary Oban jobs with custom args. Override the
   `perform/1` callback and forward Steward-managed jobs to super/1.
 
-      require Steward.Oban
+      import Steward.Oban, only: [is_steward_job: 1]
 
       @impl Oban.Worker
-      def perform(job) when Steward.Oban.is_steward_job(job), do: super(job)
+      def perform(job) when is_steward_job(job), do: super(job)
       def perform(job), do: do_plain_thing(job.args)
   """
   @doc since: "0.1.0"
