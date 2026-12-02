@@ -21,3 +21,13 @@ defmodule Steward.ResourceAlreadyPrunedError do
 
   defexception [:message]
 end
+
+defmodule Steward.UnmanagedJobError do
+  @moduledoc """
+  Raised when a Steward.Worker runs into a job not managed by Steward.
+  """
+
+  @moduledoc since: "0.2.0"
+
+  defexception [:message]
+end

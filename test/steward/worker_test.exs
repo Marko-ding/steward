@@ -1,18 +1,26 @@
 # SPDX-License-Identifier: Apache-2.0
 
-defmodule Steward.WorkerTest.OverridingWorker do
+defmodule Steward.WorkerTest.UnmanagedWorker do
   use Steward.Worker
-  require Steward.Oban
-
-  @impl Oban.Worker
-  def perform(job) when Steward.Oban.is_steward_job(job), do: super(job)
-  def perform(job), do: {:ok, {:plain, job.args}}
 
   @impl Steward.Worker
   def spec(spec, _object, _jobs), do: spec
 
   @impl Steward.Worker
   def perform(_job, object), do: {:ok, {:managed, object}}
+
+  @impl Steward.Worker
+  def perform_unmanaged(job), do: {:ok, {:plain, job.args}}
+end
+
+defmodule Steward.WorkerTest.ManagedOnlyWorker do
+  use Steward.Worker
+
+  @impl Steward.Worker
+  def spec(spec, _object, _jobs), do: spec
+
+  @impl Steward.Worker
+  def perform(_job, _object), do: :ok
 end
 
 defmodule Steward.WorkerTest do
@@ -119,22 +127,31 @@ defmodule Steward.WorkerTest do
     end
   end
 
-  describe "overriding perform/1" do
-    alias Steward.WorkerTest.OverridingWorker
+  describe "unmanaged jobs" do
+    alias Steward.WorkerTest.ManagedOnlyWorker
+    alias Steward.WorkerTest.UnmanagedWorker
 
-    test "super/1 processes Steward jobs with the loaded object", %{resource: resource} do
-      job = job(resource, %{worker: Oban.Worker.to_string(OverridingWorker)})
+    test "Steward jobs still go to perform/2", %{resource: resource} do
+      job = job(resource, %{worker: Oban.Worker.to_string(UnmanagedWorker)})
       expect(MockController, :load, fn [_] -> [{:ok, :loaded}] end)
 
-      assert OverridingWorker.perform(job) == {:ok, {:managed, :loaded}}
+      assert UnmanagedWorker.perform(job) == {:ok, {:managed, :loaded}}
       assert scheduled?(resource)
     end
 
-    test "processes plain jobs without Steward", %{resource: resource} do
-      job = %Oban.Job{worker: Oban.Worker.to_string(OverridingWorker), args: %{"a" => 1}}
+    test "plain jobs go to perform_unmanaged/1", %{resource: resource} do
+      job = %Oban.Job{worker: Oban.Worker.to_string(UnmanagedWorker), args: %{"a" => 1}}
 
-      assert OverridingWorker.perform(job) == {:ok, {:plain, %{"a" => 1}}}
+      assert UnmanagedWorker.perform(job) == {:ok, {:plain, %{"a" => 1}}}
       refute scheduled?(resource)
+    end
+
+    test "plain jobs raise without perform_unmanaged/1" do
+      job = %Oban.Job{worker: Oban.Worker.to_string(ManagedOnlyWorker), args: %{}}
+
+      assert_raise Steward.UnmanagedJobError, ~r/ManagedOnlyWorker/, fn ->
+        ManagedOnlyWorker.perform(job)
+      end
     end
   end
 end

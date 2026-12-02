@@ -11,9 +11,10 @@ defmodule Steward.Worker do
 
   @moduledoc since: "0.1.0"
 
-  import Steward.Oban, only: [resource_pk_from_job!: 1]
+  import Steward.Oban, only: [is_steward_job: 1, resource_pk_from_job!: 1]
   import Steward.Utils, only: [controller_from_string!: 1]
   alias Steward.Controller
+  alias Steward.UnmanagedJobError
 
   @doc """
   Called as part of the resource reconciliation to calculate the desired execution plan.
@@ -68,17 +69,6 @@ defmodule Steward.Worker do
   Scheduled jobs may be changed outside of Steward, e.g. rescheduled through Oban Web.
   Steward keeps such changes per field until the desired value for that field changes,
   i.e. until the spec asks for something new.
-
-  ## Manual jobs
-
-  You may still enqueue your workers as ordinary Oban jobs with custom args. Override the
-  `perform/1` callback and forward Steward-managed jobs to super/1.
-
-      import Steward.Oban, only: [is_steward_job: 1]
-
-      @impl Oban.Worker
-      def perform(job) when is_steward_job(job), do: super(job)
-      def perform(job), do: do_plain_thing(job.args)
   """
   @doc since: "0.1.0"
   @callback spec(Steward.Spec.t(), Steward.Controller.object(), [Oban.Job.t()]) ::
@@ -108,6 +98,23 @@ defmodule Steward.Worker do
   """
   @doc since: "0.1.0"
   @callback perform(Oban.Job.t(), Steward.Controller.object()) :: Oban.Worker.result()
+
+  @doc """
+  Optional callback for using a `Steward.Worker` to enqueue ordinary Oban jobs.
+
+  Jobs that were not enqueued by Steward's reconciliation, e.g. inserted by hand with
+  `MyWorker.new(args) |> Oban.insert()`, are passed here instead of `c:perform/2`. They
+  have no resource, and finishing them does not schedule a reconciliation.
+
+      @impl Steward.Worker
+      def perform_unmanaged(%Oban.Job{args: args}), do: do_plain_thing(args)
+
+  Without this callback, `perform/1` raises `Steward.UnmanagedJobError` for such jobs.
+  """
+  @doc since: "0.2.0"
+  @callback perform_unmanaged(Oban.Job.t()) :: Oban.Worker.result()
+
+  @optional_callbacks perform_unmanaged: 1
 
   defmacro __using__(opts) do
     validate_no_unique!(opts)
@@ -139,7 +146,7 @@ defmodule Steward.Worker do
 
   @doc false
   @spec perform(Oban.Job.t()) :: Oban.Worker.result()
-  def perform(job) do
+  def perform(job) when is_steward_job(job) do
     {controller, resource_id} = resource_pk_from_job!(job)
     controller = controller_from_string!(controller)
 
@@ -158,6 +165,21 @@ defmodule Steward.Worker do
 
       {:error, :not_found} ->
         {:cancel, :resource_not_found}
+    end
+  end
+
+  def perform(job) do
+    {:ok, worker} = Oban.Worker.from_string(job.worker)
+
+    if function_exported?(worker, :perform_unmanaged, 1) do
+      worker.perform_unmanaged(job)
+    else
+      raise UnmanagedJobError, """
+      #{job.worker}.perform/1 called with an unmanaged job!
+
+      If you need your worker to process ordinary Oban jobs, please implement \
+      Steward.Worker.perform_unmanaged/1.
+      """
     end
   end
 
