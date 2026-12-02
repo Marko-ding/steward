@@ -41,7 +41,11 @@ defmodule Steward.Plugin.Reconciler do
       if Oban.Peer.leader?(conf) do
         opts =
           state
-          |> Map.take([:reconcile_batch_size, :reconciliation_error_backoff])
+          |> Map.take([
+            :reconcile_batch_size,
+            :reconcile_time_budget,
+            :reconciliation_error_backoff
+          ])
           |> Enum.into([])
 
         case Reconciliation.reconcile_all_due(conf.name, steward, opts) do

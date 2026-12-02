@@ -28,6 +28,10 @@ defmodule Steward.Plugin do
       unavailable), the interval doubles after each failed run, up to 10 minutes, and is
       reset after the next successful run.
     * `:reconcile_batch_size` - resources reconciled per batch. Defaults to `50`.
+    * `:reconcile_time_budget` - how long a single reconciliation run may keep claiming new
+      batches, in milliseconds, or `:infinity` for no limit. The budget is checked between
+      batches, so a run may exceed it by up to one batch. Resources still due afterwards are
+      reconciled by the next run. Defaults to 10 minutes.
     * `:reconciliation_error_backoff` - how long after a failed reconciliation (i.e.
       `c:Steward.Worker.spec/3` raised) a resource is reconciled again, in milliseconds.
       The error is stored in the resource's `:reconciliation_error` field. Errors affecting a
@@ -58,6 +62,7 @@ defmodule Steward.Plugin do
     :steward,
     :reconcile_batch_size,
     :reconcile_poll_interval,
+    :reconcile_time_budget,
     :reconciliation_error_backoff
   ]
 
@@ -84,6 +89,7 @@ defmodule Steward.Plugin do
       steward: :any,
       reconcile_batch_size: :pos_integer,
       reconcile_poll_interval: :pos_integer,
+      reconcile_time_budget: :timeout,
       reconciliation_error_backoff: :non_neg_integer,
       prune_batch_size: :pos_integer,
       prune_poll_interval: :pos_integer,

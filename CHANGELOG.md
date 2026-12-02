@@ -13,6 +13,9 @@
 - `c:Oban.Worker.perform/1` of a `Steward.Worker` is overridable, so workers can also process
   plain Oban jobs inserted by hand. Forward Steward-managed jobs to `super/1`.
 
+- `:reconcile_time_budget` plugin option limits how long a reconciliation run keeps claiming
+  new batches. Defaults to 10 minutes; due resources left over are reconciled by the next run.
+
 - `Steward.Oban.is_steward_job/1` guard tells Steward-managed jobs apart from plain jobs.
 
 ### Changed

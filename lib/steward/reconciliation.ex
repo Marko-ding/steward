@@ -19,6 +19,7 @@ defmodule Steward.Reconciliation do
   alias Steward.Telemetry
 
   @default_reconciliation_error_backoff :timer.hours(1)
+  @default_reconcile_time_budget :timer.minutes(10)
 
   # Returns the number of reconciled resources, including failed ones.
   @spec reconcile_all_due(module) :: {:ok, non_neg_integer} | :error
@@ -27,6 +28,7 @@ defmodule Steward.Reconciliation do
   def reconcile_all_due(oban \\ Oban, steward, opts \\ []) do
     validate_schema!(opts,
       reconcile_batch_size: :pos_integer,
+      reconcile_time_budget: :timeout,
       reconciliation_error_backoff: :non_neg_integer,
       raise_errors: :boolean
     )
@@ -35,6 +37,7 @@ defmodule Steward.Reconciliation do
       Keyword.merge(
         [
           reconcile_batch_size: 50,
+          reconcile_time_budget: @default_reconcile_time_budget,
           reconciliation_error_backoff: @default_reconciliation_error_backoff,
           raise_errors: false
         ],
@@ -45,7 +48,8 @@ defmodule Steward.Reconciliation do
       meta = %{oban: oban, steward: steward}
 
       Telemetry.span([:reconciliation], meta, fn ->
-        measurements = reconcile_due_in_batches_until_done(oban, steward, opts)
+        deadline = deadline(Keyword.fetch!(opts, :reconcile_time_budget))
+        measurements = reconcile_due_in_batches_until_done(oban, steward, deadline, opts)
 
         {{:ok, measurements.resource_count}, measurements, meta}
       end)
@@ -59,9 +63,13 @@ defmodule Steward.Reconciliation do
     end
   end
 
+  # Reconciles batches until no resource is due or the time budget is spent. The budget is
+  # checked between batches, so a run may exceed it by up to one batch. Resources left due
+  # are reconciled by the next run.
   defp reconcile_due_in_batches_until_done(
          oban,
          steward,
+         deadline,
          opts,
          acc \\ %{batch_count: 0, resource_count: 0}
        ) do
@@ -75,9 +83,19 @@ defmodule Steward.Reconciliation do
           resource_count: acc.resource_count + count
         }
 
-        reconcile_due_in_batches_until_done(oban, steward, opts, acc)
+        if past_deadline?(deadline) do
+          acc
+        else
+          reconcile_due_in_batches_until_done(oban, steward, deadline, opts, acc)
+        end
     end
   end
+
+  defp deadline(:infinity), do: :infinity
+  defp deadline(budget), do: System.monotonic_time(:millisecond) + budget
+
+  defp past_deadline?(:infinity), do: false
+  defp past_deadline?(deadline), do: System.monotonic_time(:millisecond) >= deadline
 
   # Reconciles a single resource in the calling process, for debugging. The resource is claimed
   # and released like in `reconcile_all_due/3`, but it's reconciled even when it's idle. Errors

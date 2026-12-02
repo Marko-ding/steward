@@ -69,6 +69,23 @@ defmodule Steward.ReconciliationTest do
     end
   end
 
+  describe "reconcile_all_due/3 time budget" do
+    test "stops claiming batches once the budget is spent" do
+      first = insert_resource()
+      second = insert_resource()
+
+      {:ok, 1} = reconcile(reconcile_batch_size: 1, reconcile_time_budget: 0)
+
+      states = Enum.map([first, second], &reload(&1).reconciliation_state)
+      assert Enum.sort(states) == [:idle, :scheduled]
+
+      # The next run picks up the rest.
+      {:ok, 1} = reconcile(reconcile_batch_size: 1, reconcile_time_budget: 0)
+      assert reload(first).reconciliation_state == :idle
+      assert reload(second).reconciliation_state == :idle
+    end
+  end
+
   describe "reconcile_all_due/3 periodic reconciliation" do
     setup do
       stub(MockController, :__steward_controller_config__, fn ->
