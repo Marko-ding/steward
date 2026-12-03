@@ -2,7 +2,8 @@
 
 defmodule Steward.Plugin.PrunerTest do
   use Steward.DataCase
-  import Steward.Plugin.Pruner, only: [prune_all_expired: 3]
+  import Ecto.Query, only: [where: 3]
+  import Steward.Plugin.Pruner, only: [prune_all_expired: 3, delete_all_expired: 2]
   alias Steward.TestOban
   alias Steward.TestSteward
 
@@ -99,5 +100,53 @@ defmodule Steward.Plugin.PrunerTest do
 
     assert job_ids(resource) == [job.id]
     refute reload(resource).pruned_at
+  end
+
+  describe "delete_all_expired/2" do
+    defp delete(opts \\ []) do
+      delete_all_expired(TestSteward, Keyword.put_new(opts, :delete_max_age, @max_age))
+    end
+
+    defp exists?(resource) do
+      Steward.TestRepo.exists?(
+        where(
+          Steward.Resource,
+          [r],
+          r.controller == ^resource.controller and r.id == ^resource.id
+        )
+      )
+    end
+
+    defp pruned_resource(pruned_at) do
+      insert_resource(%{cancelled_at: from_now(-3, :hour), pruned_at: pruned_at})
+    end
+
+    test "deletes resources pruned more than delete_max_age ago" do
+      resource = pruned_resource(from_now(-2, :hour))
+
+      assert delete() == 1
+      refute exists?(resource)
+    end
+
+    test "leaves resources pruned less than delete_max_age ago alone" do
+      resource = pruned_resource(from_now(-30, :minute))
+
+      assert delete() == 0
+      assert exists?(resource)
+    end
+
+    test "leaves cancelled resources that aren't pruned alone" do
+      resource = insert_resource(%{cancelled_at: from_now(-3, :hour)})
+
+      assert delete() == 0
+      assert exists?(resource)
+    end
+
+    test "deletes across multiple batches" do
+      resources = for _ <- 1..5, do: pruned_resource(from_now(-2, :hour))
+
+      assert delete(prune_batch_size: 2) == 5
+      refute Enum.any?(resources, &exists?/1)
+    end
   end
 end

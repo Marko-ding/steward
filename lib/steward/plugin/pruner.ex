@@ -10,6 +10,7 @@ defmodule Steward.Plugin.Pruner do
   alias Steward.Telemetry
 
   @default_prune_max_age :timer.hours(24 * 30)
+  @default_prune_batch_size 500
 
   @spec start_link(keyword) :: GenServer.on_start()
   def start_link(opts) do
@@ -40,7 +41,7 @@ defmodule Steward.Plugin.Pruner do
     if Oban.Peer.leader?(conf) do
       opts =
         state
-        |> Map.take([:prune_batch_size, :prune_max_age])
+        |> Map.take([:prune_batch_size, :prune_max_age, :delete_max_age])
         |> Enum.into([])
 
       meta = %{oban: conf.name, steward: steward}
@@ -49,9 +50,20 @@ defmodule Steward.Plugin.Pruner do
         count = prune_all_expired(conf.name, steward, opts)
         {count, %{pruned_count: count}, meta}
       end)
+
+      maybe_delete_all_expired(steward, opts, meta)
     end
 
     state
+  end
+
+  defp maybe_delete_all_expired(steward, opts, meta) do
+    if Keyword.get(opts, :delete_max_age, :infinity) != :infinity do
+      Telemetry.span([:pruner, :delete_all_expired], meta, fn ->
+        count = delete_all_expired(steward, opts)
+        {count, %{deleted_count: count}, meta}
+      end)
+    end
   end
 
   # Deletes all jobs of resources cancelled more than `:prune_max_age` milliseconds ago and marks
@@ -85,7 +97,7 @@ defmodule Steward.Plugin.Pruner do
   defp prune_batch(oban, steward, opts) do
     %{repo: repo, table: table, prefix: prefix} = steward.__steward_config__()
 
-    batch_size = Keyword.get(opts, :prune_batch_size, 500)
+    batch_size = Keyword.get(opts, :prune_batch_size, @default_prune_batch_size)
     max_age = Keyword.get(opts, :prune_max_age, @default_prune_max_age)
     now = DateTime.utc_now()
     cutoff = DateTime.add(now, -max_age, :millisecond)
@@ -113,6 +125,45 @@ defmodule Steward.Plugin.Pruner do
 
         count
       end)
+
+    count
+  end
+
+  # Deletes resources pruned more than `:delete_max_age` milliseconds ago. Processes resources in
+  # batches of `:prune_batch_size`. Their jobs were deleted when they were pruned, so only the
+  # resource rows remain. Once deleted, a resource's id is free again: `upsert_resource/3` with
+  # that id creates a fresh resource, whose workers' jobs run again.
+  @spec delete_all_expired(module, keyword) :: non_neg_integer
+  def delete_all_expired(steward, opts) do
+    delete_all_expired(steward, opts, 0)
+  end
+
+  defp delete_all_expired(steward, opts, acc) do
+    case delete_batch(steward, opts) do
+      0 -> acc
+      count -> delete_all_expired(steward, opts, acc + count)
+    end
+  end
+
+  defp delete_batch(steward, opts) do
+    %{repo: repo, table: table, prefix: prefix} = steward.__steward_config__()
+
+    batch_size = Keyword.get(opts, :prune_batch_size, @default_prune_batch_size)
+    max_age = Keyword.fetch!(opts, :delete_max_age)
+    cutoff = DateTime.add(DateTime.utc_now(), -max_age, :millisecond)
+
+    expired_resources =
+      {table, Resource}
+      |> where([r], r.pruned_at <= ^cutoff)
+      |> limit(^batch_size)
+      |> select([r], %{controller: r.controller, id: r.id})
+
+    {count, _} =
+      {table, Resource}
+      |> join(:inner, [r], e in subquery(expired_resources),
+        on: r.controller == e.controller and r.id == e.id
+      )
+      |> repo.delete_all(prefix: prefix)
 
     count
   end

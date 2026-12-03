@@ -200,7 +200,9 @@ defmodule Steward.Controller do
   nor an existing resource is scheduled.
 
   Returns an error changeset with an error on `:cancelled_at` if the existing resource is
-  cancelled. See `resume_resource!/2`.
+  cancelled. See `resume_resource!/2`. Once a cancelled resource is deleted (see the
+  `:delete_max_age` option of `Steward.Plugin`), its id is free again and a new resource is
+  created.
 
   ## Example
 

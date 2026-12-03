@@ -38,9 +38,13 @@ defmodule Steward.Plugin do
       whole batch of resources, e.g. raised by `c:Steward.Controller.load/1`, back off the
       whole batch, without storing the error. Defaults to 1 hour.
     * `:prune_poll_interval` - how often to prune, in milliseconds. Defaults to `30_000`.
-    * `:prune_batch_size` - resources pruned per batch. Defaults to `500`.
+    * `:prune_batch_size` - resources pruned (or deleted, see `:delete_max_age`) per batch.
+      Defaults to `500`.
     * `:prune_max_age` - how long after cancellation a resource's jobs are deleted, in
       milliseconds, or `:infinity` to disable pruning. Defaults to 30 days.
+    * `:delete_max_age` - how long after pruning a resource itself is deleted, in
+      milliseconds, or `:infinity` to keep pruned resources. Has no effect while pruning is
+      disabled. Defaults to `:infinity`.
     * `:lifeline_poll_interval` - how often to rescue resources stuck in reconciliation, in
       milliseconds. Defaults to `30_000`.
     * `:lifeline_reconciliation_timeout` - how long a resource may stay in reconciliation, in
@@ -56,7 +60,14 @@ defmodule Steward.Plugin do
   alias Steward.Plugin.Pruner
   alias Steward.Plugin.Reconciler
 
-  @pruner_opts [:conf, :steward, :prune_batch_size, :prune_poll_interval, :prune_max_age]
+  @pruner_opts [
+    :conf,
+    :steward,
+    :prune_batch_size,
+    :prune_poll_interval,
+    :prune_max_age,
+    :delete_max_age
+  ]
   @reconciler_opts [
     :conf,
     :steward,
@@ -94,6 +105,7 @@ defmodule Steward.Plugin do
       prune_batch_size: :pos_integer,
       prune_poll_interval: :pos_integer,
       prune_max_age: :timeout,
+      delete_max_age: :timeout,
       lifeline_poll_interval: :pos_integer,
       lifeline_reconciliation_timeout: :timeout
     )

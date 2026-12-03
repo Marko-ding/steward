@@ -64,6 +64,14 @@ defmodule Steward.Migrations.V01 do
     )
 
     create(
+      index(table_name, [:pruned_at],
+        name: "#{table_name}_delete_idx",
+        where: "pruned_at IS NOT NULL",
+        prefix: prefix
+      )
+    )
+
+    create(
       index(table_name, [:reconciliation_state_set_at],
         name: "#{table_name}_reconciling_idx",
         where: "reconciliation_state = 'reconciling'",

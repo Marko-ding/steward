@@ -31,6 +31,10 @@ defmodule Steward.Telemetry do
       which deletes the jobs of resources cancelled more than `:prune_max_age` ago and marks
       them pruned (see `Steward.Plugin`). Metadata: `:oban`, `:steward`. The `:stop` event
       adds the `:pruned_count` measurement.
+    * `[:steward, :pruner, :delete_all_expired, :start | :stop | :exception]` - a run deleting
+      resources pruned more than `:delete_max_age` ago, following a pruner run unless
+      `:delete_max_age` is `:infinity` (see `Steward.Plugin`). Metadata: `:oban`, `:steward`.
+      The `:stop` event adds the `:deleted_count` measurement.
   """
   @moduledoc since: "0.1.0"
 
