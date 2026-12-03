@@ -373,17 +373,33 @@ defmodule Steward.Controller do
             {_schedule?, _result} = fun.(loaded_object)
           catch
             kind, reason ->
-              if schedule_on_error?, do: schedule_resource!(controller, resource)
+              if schedule_on_error?, do: schedule_unless_due(controller, resource)
               :erlang.raise(kind, reason, __STACKTRACE__)
           end
 
-        if schedule?, do: schedule_resource!(controller, resource)
+        if schedule?, do: schedule_unless_due(controller, resource)
         result
 
       :cancel ->
         cancel_resource!(controller, resource)
         :cancelled
     end
+  end
+
+  # Schedules the resource like `schedule_resource!/2`, unless it's already due, e.g. because
+  # the processing function scheduled it itself. Skipping the update then avoids writing a
+  # new row version, and outside a transaction, a transaction id and commit record.
+  defp schedule_unless_due(controller, resource) do
+    now = DateTime.utc_now()
+
+    controller
+    |> Query.resource(resource)
+    |> Query.where_not_due(now)
+    |> Query.schedule(now)
+    |> Query.touch(now)
+    |> repo(controller).update_all([])
+
+    :ok
   end
 
   @doc """
@@ -480,7 +496,7 @@ defmodule Steward.Controller do
   end
 
   # Reconciles the resource in the calling process, see `Steward.Reconciliation.reconcile_one/4`.
-  # Undocumented while the interface settles.
+  # Private, don't use this unless you're prepared for handling breaking changes.
   @doc false
   @spec reconcile_resource(module, Resource.t() | Resource.id()) :: {:ok, non_neg_integer}
   @spec reconcile_resource(module, Resource.t() | Resource.id(), keyword) ::

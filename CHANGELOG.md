@@ -25,6 +25,9 @@
 
 ### Changed
 
+- `Steward.Controller.process_resource/4`, and so `Steward.Worker` after a job, no longer
+  updates a resource that is already due, e.g. because the job scheduled it itself.
+
 - `c:Steward.Controller.load/1` returns `{:ok, object}` with arbitrary domain data instead
   of a resource with its `:object` field filled.
 

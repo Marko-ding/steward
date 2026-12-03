@@ -70,6 +70,14 @@ defmodule Steward.Controller.Query do
     |> where([r], r.reconciliation_due_at <= ^DateTime.utc_now())
   end
 
+  # Resources not due at `now`: idle, scheduled for later, or reconciling without having been
+  # scheduled again since their claim (which clears the due time).
+  @doc false
+  @spec where_not_due(Ecto.Query.t(), DateTime.t()) :: Ecto.Query.t()
+  def where_not_due(query, now) do
+    where(query, [r], is_nil(r.reconciliation_due_at) or r.reconciliation_due_at > ^now)
+  end
+
   # ---------------------------------------------------------------------------------------
   # Update queries
 

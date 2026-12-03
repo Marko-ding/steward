@@ -209,6 +209,41 @@ defmodule Steward.ControllerTest do
       assert scheduled?(resource)
     end
 
+    test "doesn't update a resource fun already scheduled" do
+      resource = insert_idle_resource()
+
+      Controller.process_resource(MockController, resource, fn _ ->
+        Controller.schedule_resource!(MockController, resource)
+        {true, :ok}
+      end)
+
+      scheduled = reload(resource)
+      assert scheduled.reconciliation_state == :scheduled
+
+      # The second schedule would have bumped both timestamps.
+      assert scheduled.reconciliation_due_at == scheduled.reconciliation_state_set_at
+      assert scheduled.updated_at == scheduled.reconciliation_state_set_at
+    end
+
+    test "pulls a resource scheduled for later forward" do
+      resource = insert_resource(%{reconciliation_due_at: from_now(1, :hour)})
+
+      Controller.process_resource(MockController, resource, fn _ -> {true, :ok} end)
+
+      assert DateTime.compare(reload(resource).reconciliation_due_at, DateTime.utc_now()) != :gt
+    end
+
+    test "schedules a reconciling resource again" do
+      resource =
+        insert_resource(%{reconciliation_state: :reconciling, reconciliation_due_at: nil})
+
+      Controller.process_resource(MockController, resource, fn _ -> {true, :ok} end)
+
+      resource = reload(resource)
+      assert resource.reconciliation_state == :reconciling
+      assert resource.reconciliation_due_at
+    end
+
     test "schedules the resource and re-raises when fun raises, throws or exits" do
       for {kind, fun} <- [
             error: fn -> raise "boom" end,
