@@ -2,7 +2,7 @@
 
 defmodule Steward.ObanTest do
   use Steward.DataCase
-  import Steward.Oban, only: [build_job_changeset: 5]
+  import Steward.Oban, only: [build_job_changeset: 4]
   alias Steward.MockWorker
   alias Steward.TestOban
 
@@ -32,26 +32,52 @@ defmodule Steward.ObanTest do
     end
   end
 
-  describe "build_job_changeset/5" do
+  describe "build_job_changeset/4" do
+    defp changeset(resource, key, revision \\ "r"),
+      do:
+        build_job_changeset(resource, MockWorker, %{},
+          steward_key: key,
+          steward_revision: revision
+        )
+
     # Exercises Oban's own uniqueness check, which `Oban.insert/2` runs (unlike `insert_all/2`
     # with the Basic engine).
-    test "tells jobs apart by unique key" do
+    test "tells jobs apart by key" do
       resource = insert_resource()
 
-      {:ok, a} = Oban.insert(TestOban, build_job_changeset(resource, MockWorker, %{}, [], "a"))
-      {:ok, b} = Oban.insert(TestOban, build_job_changeset(resource, MockWorker, %{}, [], "b"))
+      {:ok, a} = Oban.insert(TestOban, changeset(resource, "a"))
+      {:ok, b} = Oban.insert(TestOban, changeset(resource, "b"))
 
       refute a.conflict?
       refute b.conflict?
     end
 
+    test "tells jobs apart by revision" do
+      resource = insert_resource()
+
+      {:ok, r1} = Oban.insert(TestOban, changeset(resource, "k", "r1"))
+      {:ok, r2} = Oban.insert(TestOban, changeset(resource, "k", "r2"))
+
+      refute r1.conflict?
+      refute r2.conflict?
+    end
+
     test "detects duplicates" do
       resource = insert_resource()
 
-      {:ok, _} = Oban.insert(TestOban, build_job_changeset(resource, MockWorker, %{}, [], "k"))
-      {:ok, dup} = Oban.insert(TestOban, build_job_changeset(resource, MockWorker, %{}, [], "k"))
+      {:ok, _} = Oban.insert(TestOban, changeset(resource, "k"))
+      {:ok, dup} = Oban.insert(TestOban, changeset(resource, "k"))
 
       assert dup.conflict?
+    end
+
+    # The safety net for `Oban.insert_all/2`, which doesn't check uniqueness itself.
+    test "is covered by the unique index" do
+      resource = insert_resource()
+
+      [_] = Oban.insert_all(TestOban, [changeset(resource, "k", "r1")])
+      assert [] = Oban.insert_all(TestOban, [changeset(resource, "k", "r1")])
+      assert [_] = Oban.insert_all(TestOban, [changeset(resource, "k", "r2")])
     end
   end
 
@@ -69,20 +95,20 @@ defmodule Steward.ObanTest do
     end
   end
 
-  describe "delete_deletable_jobs/2" do
+  describe "delete_pending_jobs/2" do
     test "only deletes pending jobs" do
       resource = insert_resource()
 
       deleted =
         for state <- ~w[available scheduled retryable],
-            do: insert_job(resource, %{state: state, meta: %{"steward_unique_key" => state}})
+            do: insert_job(resource, %{state: state, meta: %{"steward_key" => state}})
 
       kept =
         for state <- ~w[executing completed discarded cancelled],
-            do: insert_job(resource, %{state: state, meta: %{"steward_unique_key" => state}})
+            do: insert_job(resource, %{state: state, meta: %{"steward_key" => state}})
 
       assert {:ok, 3} =
-               Steward.Oban.delete_deletable_jobs(TestOban, Enum.map(deleted ++ kept, & &1.id))
+               Steward.Oban.delete_pending_jobs(TestOban, Enum.map(deleted ++ kept, & &1.id))
 
       assert Enum.map(resource_jobs(resource), & &1.id) == Enum.map(kept, & &1.id)
     end

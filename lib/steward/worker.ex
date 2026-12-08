@@ -39,21 +39,44 @@ defmodule Steward.Worker do
 
       schedule(spec, %{some: :args}, scheduled_at: tomorrow)
 
-  ## Job uniqueness
+  ## Job identity and reruns
 
-  In order to reconcile the desired job in the spec and actual jobs in Oban's queues,
-  Steward needs to be able to uniquely identify each job it manages. The reconciliation
-  process identifies jobs based on their worker, controller, and the id of the given
-  `Steward.Resource`, meaning a worker can only enqueue a single job per resource by default.
+  In order to reconcile the desired jobs in the spec with the actual jobs in Oban's queues,
+  Steward identifies each job it manages by its worker, its resource and a key. Two options
+  of `schedule/3` control this:
 
-  If you wish to enqueue multiple jobs from a single worker, the `:steward_unique_key` option
-  distinguishes them by an arbitrary value.
+    * `:steward_key` says *which job*. Jobs with different keys are independent: they exist
+      side by side, may run at the same time, and each has its own history. Without a key, a
+      worker schedules a single job per resource.
+    * `:steward_revision` says *which run* of that job. Jobs with the same key follow each
+      other: once a job finished (it completed, was discarded or cancelled), Steward inserts a
+      new one if the revision changed. Never while a previous run is still executing, so runs
+      of a key don't overlap. Without a revision, a job runs once.
 
-      schedule(spec, %{some: :args}, steward_unique_key: my_job_id)
+  To choose between them, ask: should these jobs be allowed to run at the same time? Then
+  use different keys. Should one follow the other? Then use the same key and a new revision.
 
-  Steward tries its best to ensure job uniqueness by controlling the job's `:unique` and
-  `:replace` options. Passing either to `schedule/3` will raise an `ArgumentError`. Uniqueness
-  holds over all job states (including `:completed`) for an infinite amount of time.
+  | Use case                                      | Key           | Revision                         |
+  | --------------------------------------------- | ------------- | -------------------------------- |
+  | Reminder emails after 1, 3 and 7 days         | `1`, `3`, `7` |                                  |
+  | Sync the order to the ERP whenever it changes |               | `{order.items, order.address}`   |
+  | Sync each line item when that item changes    | `item.id`     | `{item.quantity, item.price}`    |
+  | Run once per day                              |               | `Date.utc_today()`               |
+
+      schedule(spec, %{order_id: order.id}, steward_revision: {order.items, order.address})
+
+  Both accept any term and are hashed. A revision is best built from the data the job acts
+  on, and must not return to an earlier value: a key runs once per revision. Avoid values your
+  `c:Steward.Worker.perform/2` changes itself, like a timestamp it bumps: each run
+  would then ask for the next one, forever.
+
+  While a job is pending, a changed revision is stored on the job: it loads the resource's
+  object when it runs, so it acts on the new data anyway. A revision changing while a job
+  executes leads to one more run after it finished. As `Steward.Worker` schedules a
+  reconciliation when a job finishes, that run follows promptly.
+
+  Steward controls uniqueness itself, so passing `:unique` or `:replace` to `schedule/3`
+  raises an `ArgumentError`.
 
   #{Steward.Utils.extract_from_readme("pruner-warning")}
 

@@ -11,6 +11,7 @@ defmodule Steward.Oban do
   alias Steward.Resource
 
   @pending_states ~w[available scheduled retryable]
+  @terminal_states ~w[completed discarded cancelled]
 
   # _______________________________________________________________________________________
   # Public API
@@ -78,22 +79,32 @@ defmodule Steward.Oban do
     {controller, resource_id}
   end
 
-  # Jobs store a hash of their unique key, as it can be an arbitrarily large term (see
-  # `Steward.Spec.schedule/4`). Jobs without a key store the hash of `nil`.
+  # Jobs store hashes of their key and revision, as both can be arbitrarily large terms (see
+  # `Steward.Spec.schedule/4`). Jobs scheduled without one store the hash of `nil`.
   @doc false
-  @spec unique_key_from_job!(Oban.Job.t()) :: String.t()
-  def unique_key_from_job!(%Oban.Job{meta: meta}), do: meta["steward_unique_key"]
+  @spec key_from_job!(Oban.Job.t()) :: String.t()
+  def key_from_job!(%Oban.Job{meta: %{"steward_key" => key}}), do: key
 
-  # Returns whether a job may be deleted by the reconciliation, i.e. is pending.
   @doc false
-  @spec deletable?(Oban.Job.t()) :: boolean
-  def deletable?(%Oban.Job{state: state}), do: state in @pending_states
+  @spec revision_from_job!(Oban.Job.t()) :: String.t()
+  def revision_from_job!(%Oban.Job{meta: %{"steward_revision" => revision}}), do: revision
 
-  # Deletes the jobs with the given ids that are still deletable, see `deletable?/1`. Jobs may
+  # Returns whether a job is pending, i.e. may still be deleted or updated by the
+  # reconciliation.
+  @doc false
+  @spec pending?(Oban.Job.t()) :: boolean
+  def pending?(%Oban.Job{state: state}), do: state in @pending_states
+
+  # Returns whether a job is done, i.e. won't run again.
+  @doc false
+  @spec terminal?(Oban.Job.t()) :: boolean
+  def terminal?(%Oban.Job{state: state}), do: state in @terminal_states
+
+  # Deletes the jobs with the given ids that are still pending, see `pending?/1`. Jobs may
   # have moved on since they were read, e.g. completed, and are then kept.
   @doc false
-  @spec delete_deletable_jobs(module, [pos_integer]) :: {:ok, non_neg_integer}
-  def delete_deletable_jobs(oban, job_ids),
+  @spec delete_pending_jobs(module, [pos_integer]) :: {:ok, non_neg_integer}
+  def delete_pending_jobs(oban, job_ids),
     do: Oban.delete_all_jobs(oban, Query.jobs_in_states(job_ids, @pending_states))
 
   # Returns the snapshot of the fields Steward last applied to the job, or `nil`.
@@ -107,23 +118,26 @@ defmodule Steward.Oban do
   def put_applied_snapshot(%Ecto.Changeset{} = changeset, snapshot),
     do: Ecto.Changeset.update_change(changeset, :meta, &Map.put(&1, :steward_applied, snapshot))
 
-  # Returns the changes storing the snapshot of the applied fields in a job's meta, or `%{}`
-  # if the job already carries it.
+  # Returns the changes to a job's meta storing the given snapshot of the applied fields
+  # (`:applied`) and revision (`:revision`), or `%{}` if the job already carries them.
   @doc false
-  @spec applied_snapshot_changes(Oban.Job.t(), map) :: %{optional(:meta) => map}
-  def applied_snapshot_changes(%Oban.Job{meta: %{"steward_applied" => snapshot}}, snapshot),
-    do: %{}
+  @spec meta_changes(Oban.Job.t(), keyword) :: %{optional(:meta) => map}
+  def meta_changes(%Oban.Job{meta: meta}, opts) do
+    keys = %{applied: "steward_applied", revision: "steward_revision"}
+    new_meta = for {opt, value} <- opts, into: meta, do: {Map.fetch!(keys, opt), value}
 
-  def applied_snapshot_changes(%Oban.Job{meta: meta}, snapshot),
-    do: %{meta: Map.put(meta, "steward_applied", snapshot)}
+    if new_meta == meta, do: %{}, else: %{meta: new_meta}
+  end
 
-  # Builds a job changeset for insertion.
+  # Builds a job changeset for insertion. `opts` must hold the hashed `:steward_key` and
+  # `:steward_revision`.
   @doc false
-  @spec build_job_changeset(Resource.t(), module, map, keyword, String.t()) ::
-          Ecto.Changeset.t()
-  def build_job_changeset(%Resource{} = resource, worker, args, opts, unique_key)
-      when is_binary(unique_key) do
-    # The unique key is always a string, the hash of `nil` if not given (see
+  @spec build_job_changeset(Resource.t(), module, map, keyword) :: Ecto.Changeset.t()
+  def build_job_changeset(%Resource{} = resource, worker, args, opts) do
+    {key, opts} = Keyword.pop!(opts, :steward_key)
+    {revision, opts} = Keyword.pop!(opts, :steward_revision)
+
+    # Key and revision are always strings, the hash of `nil` if not given (see
     # `Steward.Spec.schedule/4`). Oban's uniqueness check matches jobs by containment
     # (`meta @> ...`), so a job without the key would collide with the worker's jobs that have
     # one, and the index added by `Steward.Migrations.add_index_to_oban_jobs/1` treats `NULL`s
@@ -131,7 +145,8 @@ defmodule Steward.Oban do
     meta = %{
       steward_controller: resource.controller,
       steward_resource_id: resource.id,
-      steward_unique_key: unique_key
+      steward_key: key,
+      steward_revision: revision
     }
 
     opts =
@@ -141,7 +156,7 @@ defmodule Steward.Oban do
         states: :all,
         period: :infinity,
         fields: [:worker, :meta],
-        keys: [:steward_controller, :steward_resource_id, :steward_unique_key]
+        keys: [:steward_controller, :steward_resource_id, :steward_key, :steward_revision]
       )
       |> Keyword.put(:worker, worker)
 

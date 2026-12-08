@@ -10,7 +10,11 @@ defmodule Steward.SpecTest do
 
       assert spec.jobs == [
                {SomeWorker, %{"a" => 1},
-                [steward_unique_key: Steward.Utils.hash(nil), priority: 1]}
+                [
+                  priority: 1,
+                  steward_key: Steward.Utils.hash(nil),
+                  steward_revision: Steward.Utils.hash(nil)
+                ]}
              ]
     end
 
@@ -42,35 +46,50 @@ defmodule Steward.SpecTest do
       end
     end
 
-    test "allows multiple jobs of a worker with distinct unique keys" do
+    test "allows multiple jobs of a worker with distinct keys" do
       spec =
         Spec.new()
-        |> Spec.schedule(SomeWorker, %{}, steward_unique_key: "a")
-        |> Spec.schedule(SomeWorker, %{}, steward_unique_key: "b")
+        |> Spec.schedule(SomeWorker, %{}, steward_key: "a")
+        |> Spec.schedule(SomeWorker, %{}, steward_key: "b")
 
       assert length(spec.jobs) == 2
     end
 
-    test "hashes the unique key" do
-      spec = Spec.schedule(Spec.new(), SomeWorker, %{}, steward_unique_key: %{id: 1})
+    test "hashes the key" do
+      spec = Spec.schedule(Spec.new(), SomeWorker, %{}, steward_key: %{id: 1})
 
-      assert [{SomeWorker, %{}, [steward_unique_key: hash]}] = spec.jobs
-      assert hash == Steward.Utils.hash(%{id: 1})
-      assert hash =~ ~r/^[0-9a-f]{8}$/
+      assert [{SomeWorker, %{}, opts}] = spec.jobs
+      assert opts[:steward_key] == Steward.Utils.hash(%{id: 1})
+      assert opts[:steward_key] =~ ~r/^[0-9a-f]{8}$/
     end
 
-    test "hashes falsy unique keys" do
-      spec = Spec.schedule(Spec.new(), SomeWorker, %{}, steward_unique_key: false)
+    test "hashes falsy keys" do
+      spec = Spec.schedule(Spec.new(), SomeWorker, %{}, steward_key: false)
 
-      assert [{SomeWorker, %{}, [steward_unique_key: hash]}] = spec.jobs
-      assert hash == Steward.Utils.hash(false)
+      assert [{SomeWorker, %{}, opts}] = spec.jobs
+      assert opts[:steward_key] == Steward.Utils.hash(false)
     end
 
-    test "raises for duplicate unique keys of a worker" do
-      spec = Spec.schedule(Spec.new(), SomeWorker, %{}, steward_unique_key: %{id: 1})
+    test "hashes the revision" do
+      spec = Spec.schedule(Spec.new(), SomeWorker, %{}, steward_revision: {:v, 2})
+
+      assert [{SomeWorker, %{}, opts}] = spec.jobs
+      assert opts[:steward_revision] == Steward.Utils.hash({:v, 2})
+    end
+
+    test "doesn't tell jobs of a worker apart by revision" do
+      spec = Spec.schedule(Spec.new(), SomeWorker, %{}, steward_revision: 1)
 
       assert_raise ArgumentError, ~r/Job is not unique in the spec/, fn ->
-        Spec.schedule(spec, SomeWorker, %{}, steward_unique_key: %{id: 1})
+        Spec.schedule(spec, SomeWorker, %{}, steward_revision: 2)
+      end
+    end
+
+    test "raises for duplicate keys of a worker" do
+      spec = Spec.schedule(Spec.new(), SomeWorker, %{}, steward_key: %{id: 1})
+
+      assert_raise ArgumentError, ~r/Job is not unique in the spec/, fn ->
+        Spec.schedule(spec, SomeWorker, %{}, steward_key: %{id: 1})
       end
     end
   end

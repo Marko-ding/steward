@@ -192,7 +192,8 @@ defmodule Steward.Migrations do
           "(meta->>'steward_controller')",
           "(meta->>'steward_resource_id')",
           :worker,
-          "(meta->>'steward_unique_key')"
+          "(meta->>'steward_key')",
+          "(meta->>'steward_revision')"
         ],
         name: @oban_jobs_index,
         where: """

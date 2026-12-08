@@ -180,15 +180,15 @@ defmodule Steward.ReconciliationTest do
     test "inserts desired jobs", %{resource: resource} do
       stub_spec(fn spec ->
         spec
-        |> Spec.schedule(MockWorker, %{"a" => 1}, steward_unique_key: "a")
-        |> Spec.schedule(MockWorker, %{"b" => 2}, steward_unique_key: "b", priority: 2)
+        |> Spec.schedule(MockWorker, %{"a" => 1}, steward_key: "a")
+        |> Spec.schedule(MockWorker, %{"b" => 2}, steward_key: "b", priority: 2)
       end)
 
       {:ok, _} = reconcile()
 
       assert [job_a, job_b] = resource_jobs(resource) |> Enum.sort_by(& &1.args)
       assert job_a.args == %{"a" => 1}
-      assert job_a.meta["steward_unique_key"] == hash("a")
+      assert job_a.meta["steward_key"] == hash("a")
       assert job_b.args == %{"b" => 2}
       assert job_b.priority == 2
     end
@@ -215,11 +215,34 @@ defmodule Steward.ReconciliationTest do
       assert id == completed.id
     end
 
+    test "inserts the next run after a completed job of another revision", %{
+      resource: resource
+    } do
+      completed = insert_job(resource, %{state: "completed"})
+      stub_spec(&Spec.schedule(&1, MockWorker, %{}, steward_revision: 2))
+
+      {:ok, _} = reconcile()
+
+      assert [%{id: id}, next] = resource_jobs(resource)
+      assert id == completed.id
+      assert next.state == "available"
+      assert next.meta["steward_revision"] == hash(2)
+    end
+
+    test "does not insert the next run while a job is executing", %{resource: resource} do
+      executing = insert_job(resource, %{state: "executing"})
+      stub_spec(&Spec.schedule(&1, MockWorker, %{}, steward_revision: 2))
+
+      {:ok, _} = reconcile()
+
+      assert Enum.map(resource_jobs(resource), & &1.id) == [executing.id]
+    end
+
     test "deletes pending jobs that are no longer desired", %{resource: resource} do
       insert_job(resource, %{state: "available"})
 
       completed =
-        insert_job(resource, %{state: "completed", meta: %{"steward_unique_key" => hash("c")}})
+        insert_job(resource, %{state: "completed", meta: %{"steward_key" => hash("c")}})
 
       {:ok, _} = reconcile()
 

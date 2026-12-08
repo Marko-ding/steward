@@ -7,6 +7,12 @@ defmodule Steward.Reconciliation.Plan do
   # of existing jobs (from Oban), then `plan/2` decides which jobs to insert, delete and
   # update. Side effects are left to `Steward.Reconciliation`.
   #
+  # ## Keys and revisions
+  #
+  # A job's key (worker and `:steward_key`) identifies a slot. Each slot holds the history of
+  # the job's runs, of which only the latest counts, see `plan/2`. A new run is inserted once
+  # the latest finished and the desired revision (`:steward_revision`) differs from its own.
+  #
   # ## Changes made outside of Steward
   #
   # Jobs carry a snapshot of the fields Steward last applied (see `Steward.Oban`).
@@ -23,12 +29,14 @@ defmodule Steward.Reconciliation.Plan do
   import Steward.Oban,
     only: [
       applied_snapshot: 1,
-      applied_snapshot_changes: 2,
-      build_job_changeset: 5,
-      deletable?: 1,
+      build_job_changeset: 4,
+      key_from_job!: 1,
+      meta_changes: 2,
+      pending?: 1,
       put_applied_snapshot: 2,
       resource_pk_from_job!: 1,
-      unique_key_from_job!: 1
+      revision_from_job!: 1,
+      terminal?: 1
     ]
 
   import Steward.Utils, only: [hash: 1, json_roundtrip!: 1]
@@ -37,8 +45,7 @@ defmodule Steward.Reconciliation.Plan do
 
   # Identifies a job of a resource across reconciliations, see `c:Steward.Worker.spec/3`.
   @type key ::
-          {controller :: String.t(), Resource.id(), worker :: String.t(),
-           unique_key_hash :: String.t()}
+          {controller :: String.t(), Resource.id(), worker :: String.t(), key_hash :: String.t()}
 
   # Reconciled job fields, in the form Oban returns them from the database.
   @type fields :: %{optional(atom) => term}
@@ -53,6 +60,7 @@ defmodule Steward.Reconciliation.Plan do
   # applied them before, see `update/3`.
   @type desired :: %{
           key: key,
+          revision: String.t(),
           changeset: Ecto.Changeset.t(),
           fields: fields,
           snapshot: snapshot
@@ -69,8 +77,7 @@ defmodule Steward.Reconciliation.Plan do
 
   @spec desired(Resource.t(), Steward.Spec.job()) :: desired
   def desired(%Resource{} = resource, {worker, args, opts}) do
-    {unique_key, opts} = Keyword.pop!(opts, :steward_unique_key)
-    changeset = build_job_changeset(resource, worker, args, opts, unique_key)
+    changeset = build_job_changeset(resource, worker, args, opts)
 
     if not changeset.valid? do
       raise ArgumentError,
@@ -88,7 +95,10 @@ defmodule Steward.Reconciliation.Plan do
     snapshot = snapshot(fields)
 
     %{
-      key: {resource.controller, resource.id, Oban.Worker.to_string(worker), unique_key},
+      key:
+        {resource.controller, resource.id, Oban.Worker.to_string(worker),
+         Keyword.fetch!(opts, :steward_key)},
+      revision: Keyword.fetch!(opts, :steward_revision),
       changeset: put_applied_snapshot(changeset, snapshot),
       fields: fields,
       snapshot: snapshot
@@ -98,7 +108,7 @@ defmodule Steward.Reconciliation.Plan do
   @spec key(Oban.Job.t()) :: key
   def key(%Oban.Job{} = job) do
     {controller, resource_id} = resource_pk_from_job!(job)
-    {controller, resource_id, job.worker, unique_key_from_job!(job)}
+    {controller, resource_id, job.worker, key_from_job!(job)}
   end
 
   # Stored in the job's meta, hence in JSON form. Args are only stored as a hash, to avoid
@@ -107,41 +117,55 @@ defmodule Steward.Reconciliation.Plan do
 
   # Matches desired and existing jobs by key and returns the actions to apply.
   #
-  #   * Desired jobs that don't exist are inserted.
   #   * Existing jobs that aren't desired are deleted, if pending.
-  #   * Existing jobs that are desired are updated, see `update/2`.
+  #   * Desired jobs are compared to the latest job of their key, see `plan_latest/2`.
+  #     Earlier jobs of the key are its history and left alone, whatever their state.
   @spec plan([desired], [Oban.Job.t()]) :: [action]
   def plan(desired, jobs) do
     desired_by_key = Map.new(desired, &{&1.key, &1})
-    jobs_by_key = Map.new(jobs, &{key(&1), &1})
+    jobs_by_key = Enum.group_by(jobs, &key/1)
 
     inserts =
       for {key, desired} <- desired_by_key,
           not Map.has_key?(jobs_by_key, key),
           do: {:insert, desired.changeset}
 
-    deletes =
-      for {key, job} <- jobs_by_key,
-          not Map.has_key?(desired_by_key, key),
-          deletable?(job),
-          do: {:delete, job}
+    others =
+      for {key, jobs} <- jobs_by_key,
+          action <- plan_key(Map.get(desired_by_key, key), jobs),
+          do: action
 
-    updates =
-      for {key, job} <- jobs_by_key,
-          {:ok, desired} <- [Map.fetch(desired_by_key, key)],
-          match?({:ok, _}, update(desired, job)),
-          do: {:update, job, desired}
+    inserts ++ others
+  end
 
-    inserts ++ deletes ++ updates
+  defp plan_key(nil, jobs), do: for(job <- jobs, pending?(job), do: {:delete, job})
+
+  defp plan_key(desired, jobs), do: plan_latest(desired, Enum.max_by(jobs, & &1.id))
+
+  # A pending job is updated. A finished job is followed by a new run if the revision changed,
+  # while an executing job is left alone, so that runs of a key never overlap.
+  defp plan_latest(desired, latest) do
+    cond do
+      pending?(latest) and match?({:ok, _}, update(desired, latest)) ->
+        [{:update, latest, desired}]
+
+      terminal?(latest) and revision_from_job!(latest) != desired.revision ->
+        [{:insert, desired.changeset}]
+
+      true ->
+        []
+    end
   end
 
   # Returns the changes to apply to an existing job, or `:skip`.
   #
-  # Jobs are only updated when scheduled. Fields changed outside of
-  # Steward are left alone, unless the desired value changed as well (see module comment).
-  # Fields Steward applied before but the spec no longer sets are reset to their defaults,
-  # e.g. `scheduled_at` to `now`. The changes include the job's meta with the new snapshot,
-  # if it changed.
+  # Fields are only updated when scheduled. Fields changed outside of Steward are left alone,
+  # unless the desired value changed as well (see module comment). Fields Steward applied
+  # before but the spec no longer sets are reset to their defaults, e.g. `scheduled_at` to
+  # `now`. The changes include the job's meta with the new snapshot, if it changed.
+  #
+  # Other pending jobs only get the new revision: they load the resource's object when they
+  # run, so they act on the data the revision was computed from.
   @spec update(desired, Oban.Job.t()) :: {:ok, fields} | :skip
   @spec update(desired, Oban.Job.t(), DateTime.t()) :: {:ok, fields} | :skip
   def update(desired, job, now \\ DateTime.utc_now())
@@ -155,13 +179,17 @@ defmodule Steward.Reconciliation.Plan do
       for {field, value} <- desired_fields(desired, applied, now),
           not same?(field, value, Map.fetch!(live_fields, field)),
           owned?(Atom.to_string(field), desired.snapshot, applied, live),
-          into: applied_snapshot_changes(job, desired.snapshot),
+          into: meta_changes(job, applied: desired.snapshot, revision: desired.revision),
           do: {field, value}
 
     if changes == %{}, do: :skip, else: {:ok, changes}
   end
 
-  def update(_desired, %Oban.Job{}, _now), do: :skip
+  def update(desired, %Oban.Job{} = job, _now) do
+    changes = if pending?(job), do: meta_changes(job, revision: desired.revision), else: %{}
+
+    if changes == %{}, do: :skip, else: {:ok, changes}
+  end
 
   # The desired fields, plus the defaults of fields that the applied snapshot holds but the
   # spec no longer sets. As the desired snapshot lacks such a field, Steward owns it, and
