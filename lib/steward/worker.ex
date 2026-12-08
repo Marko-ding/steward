@@ -63,7 +63,10 @@ defmodule Steward.Worker do
   | Sync the order to the ERP whenever it changes |                     | `{order.items, order.address}` |
   | Sync each line item when that item changes    | `item.id`           | `{item.quantity, item.price}`  |
 
-      schedule(spec, %{order_id: order.id}, steward_revision: {order.items, order.address})
+      schedule(spec, %{item_id: item.id},
+        steward_key: item.id,
+        steward_revision: {item.quantity, item.price}
+      )
 
   Both accept any term and are hashed. A revision is best built from the data the job acts
   on, and must not return to an earlier value: a key runs once per revision. Avoid values your
