@@ -53,15 +53,15 @@ defmodule Steward.Worker do
       new one if the revision changed. Never while a previous run is still executing, so runs
       of a key don't overlap. Without a revision, a job runs once.
 
-  To choose between them, ask: should these jobs be allowed to run at the same time? Then
-  use different keys. Should one follow the other? Then use the same key and a new revision.
+  To choose between them, ask: are these different jobs, or a new run of the same job?
+  Different jobs get different keys and may run at the same time. A new run gets the same
+  key and a new revision, and waits for the previous run to finish.
 
-  | Use case                                      | Key           | Revision                         |
-  | --------------------------------------------- | ------------- | -------------------------------- |
-  | Reminder emails after 1, 3 and 7 days         | `1`, `3`, `7` |                                  |
-  | Sync the order to the ERP whenever it changes |               | `{order.items, order.address}`   |
-  | Sync each line item when that item changes    | `item.id`     | `{item.quantity, item.price}`    |
-  | Run once per day                              |               | `Date.utc_today()`               |
+  | Use case                                      | Key                 | Revision                       |
+  | --------------------------------------------- | ------------------- | ------------------------------ |
+  | Notify buyer and seller when the order ships  | `:buyer`, `:seller` |                                |
+  | Sync the order to the ERP whenever it changes |                     | `{order.items, order.address}` |
+  | Sync each line item when that item changes    | `item.id`           | `{item.quantity, item.price}`  |
 
       schedule(spec, %{order_id: order.id}, steward_revision: {order.items, order.address})
 
