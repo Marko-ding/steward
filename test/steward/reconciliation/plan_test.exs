@@ -18,17 +18,27 @@ defmodule Steward.Reconciliation.PlanTest do
   @resource %Resource{controller: "MyController", id: "8c5c6a2e-3b4f-4b8e-9a3e-1f0d2c3b4a5d"}
   @scheduled_at ~U[2026-11-12 12:00:00.000000Z]
 
-  # Goes through `Spec.schedule/4`, which hashes the unique key.
+  # Goes through `Spec.schedule/4`, which hashes the key and revision.
   defp desired(args \\ %{}, opts \\ []) do
     [job] = Spec.schedule(Spec.new(), Worker, args, opts).jobs
     Plan.desired(@resource, job)
   end
 
-  # A job without snapshot, so Steward owns all of its fields. `:unique_key` is hashed.
+  # A job without snapshot, so Steward owns all of its fields. `:key` and `:revision` are
+  # hashed. Ids increase, so later calls return later jobs.
   defp existing(attrs \\ %{}) do
-    {unique_key, attrs} = Map.pop(attrs, :unique_key)
+    {key, attrs} = Map.pop(attrs, :key)
+    {revision, attrs} = Map.pop(attrs, :revision)
     {meta, attrs} = Map.pop(attrs, :meta, %{})
-    meta = Map.put(meta, "steward_unique_key", hash(unique_key))
+
+    meta =
+      Map.merge(
+        %{
+          "steward_key" => hash(key),
+          "steward_revision" => hash(revision)
+        },
+        meta
+      )
 
     %Oban.Job{
       id: System.unique_integer([:positive]),
@@ -70,26 +80,32 @@ defmodule Steward.Reconciliation.PlanTest do
       assert desired(%{a: :b}).fields.args == %{"a" => "b"}
     end
 
-    test "stores the unique key in the job's meta" do
-      desired = desired(%{}, steward_unique_key: "k")
-      hash = hash("k")
+    test "stores the key and revision in the job's meta" do
+      desired = desired(%{}, steward_key: "k", steward_revision: "r")
+      key = hash("k")
 
-      assert {_, _, _, ^hash} = desired.key
-      assert Ecto.Changeset.get_field(desired.changeset, :meta).steward_unique_key == hash
+      assert {_, _, _, ^key} = desired.key
+      assert desired.revision == hash("r")
+
+      assert %{steward_key: ^key, steward_revision: revision} =
+               Ecto.Changeset.get_field(desired.changeset, :meta)
+
+      assert revision == hash("r")
     end
 
-    test "stores the hash of nil as unique key in the job's meta when not given" do
+    test "stores the hash of nil as key and revision in the job's meta when not given" do
       hash = hash(nil)
 
       assert {_, _, _, ^hash} = desired().key
-      assert Ecto.Changeset.get_field(desired().changeset, :meta).steward_unique_key == hash
+      assert desired().revision == hash
+
+      assert %{steward_key: ^hash, steward_revision: ^hash} =
+               Ecto.Changeset.get_field(desired().changeset, :meta)
     end
 
     test "matches the key of the existing job" do
       assert desired().key == Plan.key(existing())
-
-      assert desired(%{}, steward_unique_key: "k").key ==
-               Plan.key(existing(%{unique_key: "k"}))
+      assert desired(%{}, steward_key: "k").key == Plan.key(existing(%{key: "k"}))
     end
 
     test "stores a snapshot of the fields in the job's meta, with args hashed" do
@@ -136,9 +152,9 @@ defmodule Steward.Reconciliation.PlanTest do
       assert plan(desired, existing) == [{:update, existing, desired}]
     end
 
-    test "tells jobs apart by unique key" do
-      desired = desired(%{}, steward_unique_key: "b")
-      existing = existing(%{unique_key: "a"})
+    test "tells jobs apart by key" do
+      desired = desired(%{}, steward_key: "b")
+      existing = existing(%{key: "a"})
 
       assert Enum.sort(plan(desired, existing)) ==
                Enum.sort([{:insert, desired.changeset}, {:delete, existing}])
@@ -156,6 +172,57 @@ defmodule Steward.Reconciliation.PlanTest do
       test "keeps undesired #{state} jobs" do
         assert plan([], existing(%{state: unquote(state)})) == []
       end
+    end
+
+    for state <- ~w[completed discarded cancelled] do
+      test "inserts the next run after a #{state} job of another revision" do
+        desired = desired(%{}, steward_revision: 2)
+        existing = existing(%{state: unquote(state), revision: 1})
+
+        assert plan(desired, existing) == [{:insert, desired.changeset}]
+      end
+
+      test "doesn't rerun a #{state} job of the same revision" do
+        desired = desired(%{}, steward_revision: 1)
+
+        assert plan(desired, existing(%{state: unquote(state), revision: 1})) == []
+      end
+    end
+
+    test "doesn't insert the next run while the job is executing" do
+      desired = desired(%{}, steward_revision: 2)
+
+      assert plan(desired, existing(%{state: "executing", revision: 1})) == []
+    end
+
+    test "stores a new revision on a pending job instead of inserting the next run" do
+      desired = desired(%{}, steward_revision: 2)
+      existing = applied(desired(%{}, steward_revision: 1), %{state: "available"})
+
+      assert plan(desired, existing) == [{:update, existing, desired}]
+    end
+
+    test "only considers the latest run of a key" do
+      desired = desired(%{}, steward_revision: 2)
+      first = existing(%{state: "completed", revision: 1})
+      latest = existing(%{state: "completed", revision: 2})
+
+      assert plan(desired, [latest, first]) == []
+    end
+
+    test "leaves pending earlier runs of a key alone" do
+      earlier = existing(%{state: "available"})
+      latest = existing(%{state: "executing"})
+
+      assert plan(desired(), [earlier, latest]) == []
+    end
+
+    test "deletes all pending runs of an undesired key" do
+      earlier = existing(%{state: "available"})
+      latest = existing(%{state: "scheduled"})
+
+      assert Enum.sort(plan([], [earlier, latest])) ==
+               Enum.sort([{:delete, earlier}, {:delete, latest}])
     end
   end
 
@@ -233,10 +300,37 @@ defmodule Steward.Reconciliation.PlanTest do
     end
 
     for state <- ~w[available retryable executing completed] do
-      test "skips #{state} jobs" do
+      test "doesn't change fields of #{state} jobs" do
         desired = desired(%{"v" => 2})
 
         assert Plan.update(desired, applied(desired(), %{state: unquote(state)})) == :skip
+      end
+    end
+
+    test "stores a new revision with the changed fields of scheduled jobs" do
+      existing = applied(desired(%{"v" => 1}, steward_revision: 1))
+      desired = desired(%{"v" => 2}, steward_revision: 2)
+
+      assert {:ok, %{args: %{"v" => 2}, meta: meta}} = Plan.update(desired, existing)
+      assert meta["steward_revision"] == hash(2)
+      assert meta["steward_applied"] == desired.snapshot
+    end
+
+    for state <- ~w[available retryable] do
+      test "only stores a new revision on #{state} jobs" do
+        existing = applied(desired(%{"v" => 1}, steward_revision: 1), %{state: unquote(state)})
+        desired = desired(%{"v" => 2}, steward_revision: 2)
+
+        assert Plan.update(desired, existing) ==
+                 {:ok, %{meta: Map.put(existing.meta, "steward_revision", hash(2))}}
+      end
+    end
+
+    for state <- ~w[executing completed] do
+      test "doesn't store a new revision on #{state} jobs" do
+        existing = applied(desired(%{}, steward_revision: 1), %{state: unquote(state)})
+
+        assert Plan.update(desired(%{}, steward_revision: 2), existing) == :skip
       end
     end
 

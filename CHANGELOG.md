@@ -2,6 +2,9 @@
 
 ### Added
 
+- `:steward_revision` option of `Steward.Spec.schedule/4` runs a job again once it finished
+  and its revision changed, but never while it's still executing.
+
 - `Steward.Controller.upsert_resource/3` creates a resource or schedules the existing one with
   the same id.
 
@@ -24,6 +27,12 @@
 - `Steward.Oban.is_steward_job/1` guard tells Steward-managed jobs apart from plain jobs.
 
 ### Changed
+
+- `:steward_unique_key` option of `Steward.Spec.schedule/4` is renamed to `:steward_key`.
+
+- The index added by `Steward.Migrations.add_index_to_oban_jobs/1` covers the new job meta.
+  Recreate it with `Steward.Migrations.remove_index_from_oban_jobs/1` followed by
+  `Steward.Migrations.add_index_to_oban_jobs/1`.
 
 - `Steward.Controller.process_resource/4`, and so `Steward.Worker` after a job, no longer
   updates a resource that is already due, e.g. because the job scheduled it itself.

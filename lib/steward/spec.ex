@@ -15,12 +15,13 @@ defmodule Steward.Spec do
 
   @type worker :: module
   @type args :: Oban.Job.args()
-  # Always holds the `:steward_unique_key` option, as a hash, see `schedule/4`.
+  # Always holds the `:steward_key` and `:steward_revision` options, as hashes, see
+  # `schedule/4`.
   @type job :: {worker, args, keyword}
 
   @type t :: %__MODULE__{jobs: [job]}
 
-  @allowed_opts ~w[steward_unique_key scheduled_at queue priority max_attempts tags]a
+  @allowed_opts ~w[steward_key steward_revision scheduled_at queue priority max_attempts tags]a
 
   @doc false
   @spec new() :: t
@@ -33,10 +34,15 @@ defmodule Steward.Spec do
 
   ## Options
 
-    * `:steward_unique_key` - distinguishes multiple jobs of the same worker for a resource.
-      Any term, hashed when scheduled. Uniqueness holds across all job states, forever. The
-      hash has 32 bits, so collisions only become plausible with many thousands of keys for
-      the same worker and resource.
+    * `:steward_key` - which job: distinguishes multiple jobs of the same worker for a
+      resource. Jobs with different keys are independent and may run at the same time. Any
+      term, hashed when scheduled. The hash has 32 bits, so collisions only become plausible
+      with many thousands of keys for the same worker and resource. If this value changes
+      when your data changes, you probably want `:steward_revision` instead.
+    * `:steward_revision` - which run of the job: Steward runs the job again once it
+      finished and the revision changed, but never while a previous run is still executing.
+      Any term, hashed when scheduled. Defaults to `nil`, so a job runs once. See
+      "Job identity and reruns" in `c:Steward.Worker.spec/3`.
     * `:scheduled_at` - when to run the job. Defaults to immediately.
     * `:queue`, `:priority`, `:max_attempts`, `:tags` - as in `Oban.Job.new/2`.
 
@@ -55,14 +61,14 @@ defmodule Steward.Spec do
   def schedule(%__MODULE__{} = spec, worker, args, opts \\ []) do
     validate_opts!(worker, opts)
 
-    # Always set, hashing `nil` without a key, so that jobs store a string either way.
-    unique_key = Steward.Utils.hash(Keyword.get(opts, :steward_unique_key))
-    opts = Keyword.put(opts, :steward_unique_key, unique_key)
+    # Always set, hashing `nil` when not given, so that jobs store a string either way.
+    key = Steward.Utils.hash(Keyword.get(opts, :steward_key))
+    revision = Steward.Utils.hash(Keyword.get(opts, :steward_revision))
+    opts = Keyword.merge(opts, steward_key: key, steward_revision: revision)
 
     unique? =
       Enum.all?(spec.jobs, fn {existing_worker, _, existing_opts} ->
-        existing_worker != worker or
-          Keyword.fetch!(existing_opts, :steward_unique_key) != unique_key
+        existing_worker != worker or Keyword.fetch!(existing_opts, :steward_key) != key
       end)
 
     if not unique? do
@@ -70,7 +76,7 @@ defmodule Steward.Spec do
             """
             Job is not unique in the spec.
 
-            HINT: Use the :steward_unique_key option to distinguish jobs from a single worker.
+            HINT: Use the :steward_key option to distinguish jobs from a single worker.
             """
     end
 

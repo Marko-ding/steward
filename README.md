@@ -132,9 +132,10 @@ All of Steward's active components will only run on Oban's peer leader node.
 > #### Oban.Pruner {: .warning}
 >
 > If you enable Oban's pruner with its `:pruner` option, make sure you do not rely
-> on Steward's job uniqueness in your workers. Instead, we advise that your worker's
-> `c:Steward.Worker.perform/2` implementation mutates application state in a way that
-> `c:Steward.Worker.spec/3` preconditions are invalidated.
+> on Steward's job uniqueness in your workers. Steward runs a job with same key again
+> once its latest run was pruned. Instead, we advise that your worker's `c:Steward.Worker.perform/2`
+> implementation mutates application state in a way that `c:Steward.Worker.spec/3`
+> preconditions are invalidated.
 
 <!-- MDOC:pruner-warning -->
 

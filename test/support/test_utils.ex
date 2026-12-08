@@ -72,8 +72,8 @@ defmodule Steward.TestUtils do
   end
 
   # Inserts a job of `resource`, reloaded to pick up database defaults (priority, timestamps).
-  # `attrs` are merged into the job, its `:meta` into the resource's meta (with the unique key
-  # of a job scheduled without one by default).
+  # `attrs` are merged into the job, its `:meta` into the resource's meta (with the key and
+  # revision of a job scheduled without them by default).
   @spec insert_job(Resource.t(), map) :: Oban.Job.t()
   def insert_job(%Resource{} = resource, attrs \\ %{}) do
     {meta, attrs} = Map.pop(attrs, :meta, %{})
@@ -86,7 +86,8 @@ defmodule Steward.TestUtils do
         %{
           "steward_controller" => resource.controller,
           "steward_resource_id" => resource.id,
-          "steward_unique_key" => hash(nil)
+          "steward_key" => hash(nil),
+          "steward_revision" => hash(nil)
         },
         meta
       )

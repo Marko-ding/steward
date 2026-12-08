@@ -7,7 +7,7 @@ defmodule Steward.Reconciliation do
   import Oban.Validation, only: [validate_schema!: 2]
 
   import Steward.Oban,
-    only: [all_resource_jobs: 2, delete_deletable_jobs: 2, resource_pk_from_job!: 1]
+    only: [all_resource_jobs: 2, delete_pending_jobs: 2, resource_pk_from_job!: 1]
 
   import Steward.Utils, only: [controller_from_string!: 1, safe_batch_apply: 3]
 
@@ -251,7 +251,7 @@ defmodule Steward.Reconciliation do
 
   defp delete_jobs(_oban, []), do: :ok
 
-  defp delete_jobs(oban, job_ids), do: delete_deletable_jobs(oban, job_ids)
+  defp delete_jobs(oban, job_ids), do: delete_pending_jobs(oban, job_ids)
 
   # Locks the job and recomputes the changes, as the job may have changed since it was read.
   defp update_job!(oban, %Oban.Job{} = job, desired) do
