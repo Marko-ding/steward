@@ -93,4 +93,32 @@ defmodule Steward.SpecTest do
       end
     end
   end
+
+  describe "find_job/3" do
+    test "finds the job of a worker without a key" do
+      spec =
+        Spec.new()
+        |> Spec.schedule(SomeWorker, %{"a" => 1})
+        |> Spec.schedule(OtherWorker, %{"b" => 2})
+
+      assert {SomeWorker, %{"a" => 1}, _} = Spec.find_job(spec, SomeWorker)
+    end
+
+    test "finds the job of a worker by its key" do
+      spec =
+        Spec.new()
+        |> Spec.schedule(SomeWorker, %{"a" => 1}, steward_key: %{id: 1})
+        |> Spec.schedule(SomeWorker, %{"a" => 2}, steward_key: %{id: 2})
+
+      assert {SomeWorker, %{"a" => 2}, _} = Spec.find_job(spec, SomeWorker, %{id: 2})
+    end
+
+    test "returns nil when there is no such job" do
+      spec = Spec.schedule(Spec.new(), SomeWorker, %{}, steward_key: "a")
+
+      assert Spec.find_job(spec, SomeWorker) == nil
+      assert Spec.find_job(spec, SomeWorker, "b") == nil
+      assert Spec.find_job(spec, OtherWorker, "a") == nil
+    end
+  end
 end

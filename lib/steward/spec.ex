@@ -66,12 +66,7 @@ defmodule Steward.Spec do
     revision = Steward.Utils.hash(Keyword.get(opts, :steward_revision))
     opts = Keyword.merge(opts, steward_key: key, steward_revision: revision)
 
-    unique? =
-      Enum.all?(spec.jobs, fn {existing_worker, _, existing_opts} ->
-        existing_worker != worker or Keyword.fetch!(existing_opts, :steward_key) != key
-      end)
-
-    if not unique? do
+    if find_hashed_job(spec, worker, key) do
       raise ArgumentError,
             """
             Job is not unique in the spec.
@@ -81,6 +76,26 @@ defmodule Steward.Spec do
     end
 
     %{spec | jobs: [{worker, args, opts} | spec.jobs]}
+  end
+
+  @doc """
+  Finds the job of `worker` with the given `:steward_key` in the spec, or returns `nil`.
+
+  `key` is the unhashed `:steward_key` as given to `schedule/4`, defaulting to `nil` for jobs
+  scheduled without one. The returned job's options hold `:steward_key` and
+  `:steward_revision` as hashes.
+  """
+  @doc since: "0.2.0"
+  @spec find_job(t, worker) :: job | nil
+  @spec find_job(t, worker, term) :: job | nil
+  def find_job(%__MODULE__{} = spec, worker, key \\ nil) do
+    find_hashed_job(spec, worker, Steward.Utils.hash(key))
+  end
+
+  defp find_hashed_job(spec, worker, hashed_key) do
+    Enum.find(spec.jobs, fn {job_worker, _, job_opts} ->
+      job_worker == worker and Keyword.fetch!(job_opts, :steward_key) == hashed_key
+    end)
   end
 
   defp validate_opts!(worker, opts) do

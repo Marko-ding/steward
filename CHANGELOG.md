@@ -2,6 +2,8 @@
 
 ### Added
 
+- `Steward.Spec.find_job/3` finds a job of a worker in the spec by its `:steward_key`.
+
 - `:steward_revision` option of `Steward.Spec.schedule/4` runs a job again once it finished
   and its revision changed, but never while it's still executing.
 
