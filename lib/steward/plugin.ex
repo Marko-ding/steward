@@ -37,6 +37,12 @@ defmodule Steward.Plugin do
       The error is stored in the resource's `:reconciliation_error` field. Errors affecting a
       whole batch of resources, e.g. raised by `c:Steward.Controller.load/1`, back off the
       whole batch, without storing the error. Defaults to 1 hour.
+    * `:executing_recheck_interval` - how long after a reconciliation a resource with an
+      executing job is reconciled again, in milliseconds, unless scheduled earlier. A job
+      schedules its resource when its run finishes, but a reconciliation may see it still
+      executing, e.g. when the job was killed or Oban was slow to record its state. The
+      recheck makes sure the resource is reconciled once the job left `executing`. Defaults
+      to 1 minute.
     * `:prune_poll_interval` - how often to prune, in milliseconds. Defaults to `30_000`.
     * `:prune_batch_size` - resources pruned (or deleted, see `:delete_max_age`) per batch.
       Defaults to `500`.
@@ -74,7 +80,8 @@ defmodule Steward.Plugin do
     :reconcile_batch_size,
     :reconcile_poll_interval,
     :reconcile_time_budget,
-    :reconciliation_error_backoff
+    :reconciliation_error_backoff,
+    :executing_recheck_interval
   ]
 
   @lifeline_opts [:conf, :steward, :lifeline_poll_interval, :lifeline_reconciliation_timeout]
@@ -102,6 +109,7 @@ defmodule Steward.Plugin do
       reconcile_poll_interval: :pos_integer,
       reconcile_time_budget: :timeout,
       reconciliation_error_backoff: :non_neg_integer,
+      executing_recheck_interval: :pos_integer,
       prune_batch_size: :pos_integer,
       prune_poll_interval: :pos_integer,
       prune_max_age: :timeout,

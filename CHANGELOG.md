@@ -21,8 +21,16 @@
 - Optional `c:Steward.Controller.load_for_processing/1` callback loads a single resource for
   `c:Steward.Worker.perform/2` and `Steward.Controller.process_resource/4`, e.g. with less
   data than the reconciliation needs. Without it, `c:Steward.Controller.load/1` is used.
+- `:executing_recheck_interval` plugin option: a resource reconciled while one of its jobs
+  executes is reconciled again after this interval, so that runs held back behind the job
+  follow even if the reconciliation scheduled by the job raced its completion, or the job
+  was killed. Defaults to 1 minute.
 
 ### Changed
+
+- `Steward.Worker` schedules the resource's reconciliation a second after a job's run
+  instead of right away, so that it usually sees the job in its terminal state. In Oban's
+  `:manual` and `:inline` testing modes, it still schedules right away.
 
 - `:steward_unique_key` option of `Steward.Spec.schedule/4` is renamed to `:steward_key`.
 - The index added by `Steward.Migrations.add_index_to_oban_jobs/1` covers the new job meta.

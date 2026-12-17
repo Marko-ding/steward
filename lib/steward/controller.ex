@@ -396,11 +396,11 @@ defmodule Steward.Controller do
             {_schedule?, _result} = fun.(loaded_object)
           catch
             kind, reason ->
-              if schedule_on_error?, do: schedule_unless_due(controller, resource)
+              if schedule_on_error?, do: schedule_unless_due(controller, resource, opts)
               :erlang.raise(kind, reason, __STACKTRACE__)
           end
 
-        if schedule?, do: schedule_unless_due(controller, resource)
+        if schedule?, do: schedule_unless_due(controller, resource, opts)
         result
 
       :cancel ->
@@ -409,16 +409,20 @@ defmodule Steward.Controller do
     end
   end
 
-  # Schedules the resource like `schedule_resource!/2`, unless it's already due, e.g. because
-  # the processing function scheduled it itself. Skipping the update then avoids writing a
-  # new row version, and outside a transaction, a transaction id and commit record.
-  defp schedule_unless_due(controller, resource) do
+  # Schedules the resource like `schedule_resource!/2`, unless it's already due by then, e.g.
+  # because the processing function scheduled it itself. Skipping the update then avoids
+  # writing a new row version, and outside a transaction, a transaction id and commit record.
+  #
+  # The internal `:schedule_delay` option (milliseconds, default `0`) schedules the resource
+  # that much later, see `Steward.Worker.perform/1`.
+  defp schedule_unless_due(controller, resource, opts) do
     now = DateTime.utc_now()
+    due_at = DateTime.add(now, Keyword.get(opts, :schedule_delay, 0), :millisecond)
 
     controller
     |> Query.resource(resource)
-    |> Query.where_not_due(now)
-    |> Query.schedule(now)
+    |> Query.where_not_due(due_at)
+    |> Query.schedule(now, due_at)
     |> Query.touch(now)
     |> repo(controller).update_all([])
 

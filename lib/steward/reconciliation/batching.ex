@@ -48,13 +48,30 @@ defmodule Steward.Reconciliation.Batching do
   end
 
   # Releases claimed resources, scheduling them again or moving them to `:idle`.
-  @spec release_batch(module, [Resource.t()]) :: {non_neg_integer, nil}
-  def release_batch(steward, batch) do
+  #
+  # Resources with a job in `executing` (pks in `executing`) are rechecked after
+  # `:executing_recheck_interval`, unless their periodic reconciliation is due earlier. The
+  # job's run usually schedules its resource when it finishes, but it does so from within the
+  # job, before Oban moved it out of `executing`: a reconciliation in that window sees the
+  # job executing and, without the recheck, would leave a pending rerun of its key (see
+  # `:steward_revision`) waiting for the next scheduling. The recheck also covers jobs that
+  # leave `executing` without finishing their run, e.g. killed or cancelled ones.
+  @spec release_batch(module, [Resource.t()], MapSet.t({String.t(), Resource.id()}), keyword) ::
+          {non_neg_integer, nil}
+  def release_batch(steward, batch, executing, opts) do
+    recheck_interval = Keyword.fetch!(opts, :executing_recheck_interval)
+
     update_opts = [
       types: %{periodic_due_at: :utc_datetime_usec},
       values: fn resource, now ->
         %{reconcile_interval: interval} =
           controller_from_string!(resource.controller).__steward_controller_config__()
+
+        # `min/2` picks the recheck interval over `:infinity`, as numbers sort before atoms.
+        interval =
+          if MapSet.member?(executing, {resource.controller, resource.id}),
+            do: min(interval, recheck_interval),
+            else: interval
 
         due_at = if interval != :infinity, do: DateTime.add(now, interval, :millisecond)
 
@@ -95,7 +112,7 @@ defmodule Steward.Reconciliation.Batching do
   # Reschedules claimed resources after `:reconciliation_error_backoff` milliseconds plus jitter.
   # The error isn't recorded on the resources, as it can't be attributed to any of them;
   # it's reported through telemetry instead.
-  # Unlike `release_batch/2`, this doesn't resolve the resources' controllers, so it also works
+  # Unlike `release_batch/4`, this doesn't resolve the resources' controllers, so it also works
   # when a controller no longer exists.
   @spec backoff_batch(module, [Resource.t()], keyword) :: {non_neg_integer, nil}
   def backoff_batch(steward, batch, opts) do

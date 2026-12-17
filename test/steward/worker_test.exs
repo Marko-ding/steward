@@ -138,6 +138,27 @@ defmodule Steward.WorkerTest do
       assert scheduled?(resource)
     end
 
+    test "schedules the resource a second after the run", %{resource: resource} do
+      expect(MockWorker, :perform, fn _, _ -> :ok end)
+      before = from_now(1)
+
+      :ok = Steward.Worker.perform(job(resource))
+
+      resource = reload(resource)
+      assert resource.reconciliation_state == :scheduled
+      assert_between(resource.reconciliation_due_at, before, from_now(1))
+    end
+
+    test "keeps an earlier due time of the resource", %{resource: resource} do
+      expect(MockWorker, :perform, fn _, _ -> :ok end)
+      Steward.Controller.schedule_resource!(MockController, resource)
+      due_at = reload(resource).reconciliation_due_at
+
+      :ok = Steward.Worker.perform(job(resource))
+
+      assert reload(resource).reconciliation_due_at == due_at
+    end
+
     test "cancels the job of a cancelled resource" do
       resource = insert_resource(%{cancelled_at: from_now(-10)})
 

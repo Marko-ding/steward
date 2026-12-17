@@ -77,7 +77,9 @@ defmodule Steward.Worker do
   While a job is pending, a changed revision is stored on the job: it loads the resource's
   object when it runs, so it acts on the new data anyway. A revision changing while a job
   executes leads to one more run after it finished. As `Steward.Worker` schedules a
-  reconciliation when a job finishes, that run follows promptly.
+  reconciliation when a job finishes, that run follows promptly. Should a reconciliation
+  still see the job executing, it reconciles the resource again later, see the
+  `:executing_recheck_interval` option of `Steward.Plugin`.
 
   Steward controls uniqueness itself, so passing `:unique` or `:replace` to `schedule/3`
   raises an `ArgumentError`.
@@ -109,7 +111,9 @@ defmodule Steward.Worker do
   `c:Steward.Controller.load/1` if not implemented, and passes the loaded object as the second
   argument to `c:Steward.Worker.perform/2`. Afterwards, it schedules the resource for
   reconciliation if the job is about to enter a terminal state, i.e. it succeeded, was
-  discarded or cancelled, or failed its last attempt.
+  discarded or cancelled, or failed its last attempt. The reconciliation is due a second
+  later, so that it usually sees the job in its terminal state (right away in Oban's
+  `:manual` and `:inline` testing modes).
 
   ## Terminal states outside of `perform/2`
 
@@ -123,6 +127,11 @@ defmodule Steward.Worker do
   Their resource isn't reconciled until it's scheduled otherwise. Use the `:reconcile_interval`
   option of `Steward.Controller` as a safety net, or call
   `Steward.Controller.schedule_resource!/2` when you cancel jobs yourself.
+
+  An exception are resources reconciled while the job was executing: they are reconciled
+  again until none of their jobs executes, see the `:executing_recheck_interval` option of
+  `Steward.Plugin`. A run held back behind the job (see `:steward_revision`) thus follows
+  however the job ends.
   """
   @doc since: "0.1.0"
   @callback perform(Oban.Job.t(), Steward.Controller.object()) :: Oban.Worker.result()
@@ -182,7 +191,8 @@ defmodule Steward.Worker do
       {:ok, resource} ->
         result =
           Controller.process_resource(controller, resource, &process_job(job, &1),
-            schedule_on_error: not_retryable?(job)
+            schedule_on_error: not_retryable?(job),
+            schedule_delay: post_run_reconcile_delay(job)
           )
 
         if result == :cancelled do
@@ -224,4 +234,16 @@ defmodule Steward.Worker do
   end
 
   defp not_retryable?(job), do: job.attempt >= job.max_attempts
+
+  # The resource is reconciled this long after a run, rather than right away: the run schedules
+  # it from within the job, before Oban moved the job out of `executing`, and a reconciliation
+  # seeing it still executing would have to recheck it later (see `:executing_recheck_interval`
+  # of `Steward.Plugin`). Short, as it delays every job a run's outcome leads to.
+  # Disabled in testing where jobs run synchronously (e.g. in `Oban.drain_queue/2`).
+  defp post_run_reconcile_delay(job) do
+    case job.conf do
+      %Oban.Config{testing: testing} when testing != :disabled -> 0
+      _ -> :timer.seconds(1)
+    end
+  end
 end

@@ -69,6 +69,71 @@ defmodule Steward.ReconciliationTest do
     end
   end
 
+  describe "reconcile_all_due/3 executing recheck" do
+    test "rechecks a resource with an executing job after one minute" do
+      resource = insert_resource()
+      insert_job(resource, %{state: "executing"})
+      before = from_now(60)
+
+      {:ok, 1} = reconcile()
+
+      resource = reload(resource)
+      assert resource.reconciliation_state == :scheduled
+      assert_between(resource.reconciliation_due_at, before, from_now(60))
+    end
+
+    test "honors a custom :executing_recheck_interval" do
+      resource = insert_resource()
+      insert_job(resource, %{state: "executing"})
+
+      {:ok, 1} = reconcile(executing_recheck_interval: :timer.seconds(10))
+
+      due_at = reload(resource).reconciliation_due_at
+      assert_between(due_at, from_now(9), from_now(10))
+    end
+
+    test "leaves resources without an executing job idle" do
+      resource = insert_resource()
+      busy = insert_resource()
+      insert_job(resource, %{state: "completed"})
+      insert_job(busy, %{state: "executing"})
+
+      {:ok, 2} = reconcile()
+
+      assert reload(resource).reconciliation_state == :idle
+      assert reload(busy).reconciliation_state == :scheduled
+    end
+
+    test "does not recheck cancelled resources" do
+      resource = insert_resource(%{cancelled_at: from_now(-10)})
+      insert_job(resource, %{state: "executing"})
+
+      {:ok, 1} = reconcile()
+
+      assert reload(resource).reconciliation_state == :idle
+    end
+
+    test "inserts the next run of a key once its executing job finished" do
+      resource = insert_resource()
+
+      job = insert_job(resource, %{state: "executing"})
+      stub_spec(&Spec.schedule(&1, MockWorker, %{}, steward_revision: 2))
+
+      # Held back while executing, but rechecked.
+      {:ok, 1} = reconcile()
+      assert [_] = resource_jobs(resource)
+      assert scheduled?(resource)
+
+      job |> Ecto.Changeset.change(state: "completed") |> Steward.TestRepo.update!()
+      backdate_due_at(resource)
+      {:ok, 1} = reconcile()
+
+      assert [_, next] = resource_jobs(resource)
+      assert next.meta["steward_revision"] == hash(2)
+      assert reload(resource).reconciliation_state == :idle
+    end
+  end
+
   describe "reconcile_all_due/3 time budget" do
     test "stops claiming batches once the budget is spent" do
       first = insert_resource()

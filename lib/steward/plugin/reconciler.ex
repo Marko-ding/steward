@@ -44,7 +44,8 @@ defmodule Steward.Plugin.Reconciler do
           |> Map.take([
             :reconcile_batch_size,
             :reconcile_time_budget,
-            :reconciliation_error_backoff
+            :reconciliation_error_backoff,
+            :executing_recheck_interval
           ])
           |> Enum.into([])
 

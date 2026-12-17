@@ -19,6 +19,7 @@ defmodule Steward.Reconciliation do
   alias Steward.Telemetry
 
   @default_reconciliation_error_backoff :timer.hours(1)
+  @default_executing_recheck_interval :timer.minutes(1)
   @default_reconcile_time_budget :timer.minutes(10)
 
   # Returns the number of reconciled resources, including failed ones.
@@ -30,6 +31,7 @@ defmodule Steward.Reconciliation do
       reconcile_batch_size: :pos_integer,
       reconcile_time_budget: :timeout,
       reconciliation_error_backoff: :non_neg_integer,
+      executing_recheck_interval: :pos_integer,
       raise_errors: :boolean
     )
 
@@ -39,6 +41,7 @@ defmodule Steward.Reconciliation do
           reconcile_batch_size: 50,
           reconcile_time_budget: @default_reconcile_time_budget,
           reconciliation_error_backoff: @default_reconciliation_error_backoff,
+          executing_recheck_interval: @default_executing_recheck_interval,
           raise_errors: false
         ],
         opts
@@ -106,13 +109,17 @@ defmodule Steward.Reconciliation do
   @spec reconcile_one(Oban.name(), module, Resource.t() | Resource.id(), keyword) ::
           {:ok, non_neg_integer}
   def reconcile_one(oban \\ Oban, controller, resource_or_id, opts \\ []) do
-    validate_schema!(opts, reconciliation_error_backoff: :non_neg_integer)
+    validate_schema!(opts,
+      reconciliation_error_backoff: :non_neg_integer,
+      executing_recheck_interval: :pos_integer
+    )
 
     opts =
       Keyword.merge(
         [
           reconcile_batch_size: 1,
           reconciliation_error_backoff: @default_reconciliation_error_backoff,
+          executing_recheck_interval: @default_executing_recheck_interval,
           raise_errors: true
         ],
         opts
@@ -130,7 +137,9 @@ defmodule Steward.Reconciliation do
 
       {count, batch} ->
         try do
-          execute_plan(oban, build_plan(oban, steward, batch, opts))
+          {actions, executing} = build_plan(oban, steward, batch, opts)
+          execute_plan(oban, actions)
+          executing
         rescue
           # Errors of single resources are handled in `spec_resource/6`. Anything raised here
           # affects the whole batch (e.g. an unknown controller, a raising `load/1`, or a
@@ -140,16 +149,23 @@ defmodule Steward.Reconciliation do
             Batching.backoff_batch(steward, batch, opts)
             reraise e, __STACKTRACE__
         else
-          _ -> Batching.release_batch(steward, batch)
+          executing -> Batching.release_batch(steward, batch, executing, opts)
         end
 
         count
     end
   end
 
+  # Returns the actions to apply, and the resources with an executing job, see
+  # `Batching.release_batch/4`.
   defp build_plan(oban, steward, batch, opts) do
-    existing_jobs_by_resource =
-      Enum.group_by(all_resource_jobs(oban, batch), &resource_pk_from_job!/1)
+    existing_jobs = all_resource_jobs(oban, batch)
+    existing_jobs_by_resource = Enum.group_by(existing_jobs, &resource_pk_from_job!/1)
+
+    executing =
+      for job <- existing_jobs, job.state == "executing", into: MapSet.new() do
+        resource_pk_from_job!(job)
+      end
 
     {desired_jobs, existing_jobs, newly_cancelled_resources} =
       Enum.reduce(
@@ -162,7 +178,7 @@ defmodule Steward.Reconciliation do
       Batching.cancel_batch(steward, newly_cancelled_resources)
     end
 
-    Plan.plan(desired_jobs, existing_jobs)
+    {Plan.plan(desired_jobs, existing_jobs), executing}
   end
 
   defp plan_controller(
