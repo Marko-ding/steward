@@ -354,7 +354,7 @@ defmodule Steward.ControllerTest do
     end
   end
 
-  describe "spec/2" do
+  describe "spec/3" do
     test "builds the spec from the loaded object" do
       resource = insert_idle_resource()
       resource_id = resource.id
@@ -389,6 +389,22 @@ defmodule Steward.ControllerTest do
 
     test "returns {:error, :not_found} for an unknown resource" do
       assert {:error, :not_found} = Controller.spec(MockController, Ecto.UUID.generate())
+    end
+
+    test "builds only the specs of the given :workers" do
+      resource = insert_idle_resource()
+
+      expect(MockController, :workers, 0, fn -> [MockWorker] end)
+      expect(MockWorker, :spec, 0, fn spec, _ -> spec end)
+
+      assert {:ok, %Steward.Spec{jobs: []}} =
+               Controller.spec(MockController, resource, workers: [])
+    end
+
+    test "raises on unknown options" do
+      assert_raise ArgumentError, ~r/unknown option/, fn ->
+        Controller.spec(MockController, Ecto.UUID.generate(), foo: :bar)
+      end
     end
   end
 

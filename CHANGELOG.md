@@ -6,8 +6,9 @@
 - `:with_scheduled` option of `Steward.Testing.reconcile/3` also reconciles resources
   scheduled for later: every resource scheduled when the call starts.
 - `Steward.Spec.new/0` is public, e.g. to call a worker's `c:Steward.Worker.spec/2` directly.
-- `Steward.Controller.spec/2` builds a resource's spec as its reconciliation would, without
-  changing anything, also for cancelled resources.
+- `Steward.Controller.spec/3` builds a resource's spec as its reconciliation would, without
+  changing anything, also for cancelled resources. Its `:workers` option overrides the
+  controller's workers.
 - `:steward_revision` option of `Steward.Spec.schedule/4` runs a job again once it finished
   and its revision changed, but never while it's still executing.
 - `Steward.Controller.upsert_resource/3` creates a resource or schedules the existing one with
@@ -39,7 +40,7 @@
 
 - The docs recommend returning `:cancel` from `c:Steward.Controller.load/1` only when a
   resource's domain entity is gone, and `Steward.Controller.cancel_resource!/2` for lifecycle
-  changes, so that `Steward.Controller.spec/2` can build the spec of a cancelled resource.
+  changes, so that `Steward.Controller.spec/3` can build the spec of a cancelled resource.
 
 - `Steward.Worker` schedules the resource's reconciliation a second after a job's run
   instead of right away, so that it usually sees the job in its terminal state. In tests, pass

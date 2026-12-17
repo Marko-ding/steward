@@ -267,10 +267,12 @@ defmodule Steward.Reconciliation do
   end
 
   # Folds the controller's workers' `spec/2` over a new spec. Also used by
-  # `Steward.Controller.spec/2`.
-  @spec build_spec(module, term) :: Spec.t()
-  def build_spec(controller, object) do
-    Enum.reduce(controller.workers(), Spec.new(), & &1.spec(&2, object))
+  # `Steward.Controller.spec/3`, which may override the workers with the `:workers` option.
+  @spec build_spec(module, term, keyword) :: Spec.t()
+  def build_spec(controller, object, opts \\ []) do
+    opts
+    |> Keyword.get_lazy(:workers, &controller.workers/0)
+    |> Enum.reduce(Spec.new(), & &1.spec(&2, object))
   end
 
   defp execute_plan(oban, actions) do

@@ -446,14 +446,24 @@ defmodule Steward.Controller do
 
   Returns `{:error, :cancel}` if `c:load/1` returns `:cancel` for the resource, and
   `{:error, :not_found}` if no resource has the given id.
+
+  ## Options
+
+    * `:workers` - the workers whose specs to build, in place of the controller's
+      `c:workers/0`. Use this to build only a subset of the specs, e.g. those of a single
+      worker.
   """
   @doc since: "0.2.0"
   @spec spec(module, Resource.t() | Resource.id()) ::
           {:ok, Steward.Spec.t()} | {:error, :cancel | :not_found}
-  def spec(controller, resource_or_id) do
+  @spec spec(module, Resource.t() | Resource.id(), keyword) ::
+          {:ok, Steward.Spec.t()} | {:error, :cancel | :not_found}
+  def spec(controller, resource_or_id, opts \\ []) do
+    validate_schema!(opts, workers: {:list, :atom})
+
     with {:ok, resource} <- fetch_resource(controller, resource_or_id),
          [{:ok, object}] <- safe_batch_apply(controller, :load, [resource]) do
-      {:ok, Steward.Reconciliation.build_spec(controller, object)}
+      {:ok, Steward.Reconciliation.build_spec(controller, object, opts)}
     else
       [:cancel] -> {:error, :cancel}
       {:error, :not_found} = error -> error
