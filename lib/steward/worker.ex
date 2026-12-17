@@ -20,7 +20,7 @@ defmodule Steward.Worker do
   @doc """
   Called as part of the resource reconciliation to calculate the desired execution plan.
 
-  Receives the object loaded by `c:Steward.Controller.load/1` and the resource's existing jobs.
+  Receives the object loaded by `c:Steward.Controller.load/1`.
 
   Callback implementation must be pure and deterministic. Repeated runs of the reconciliation
   should result in the same job schedule, hence the implementation must schedule the same set
@@ -100,8 +100,7 @@ defmodule Steward.Worker do
   i.e. until the spec asks for something new.
   """
   @doc since: "0.1.0"
-  @callback spec(Steward.Spec.t(), Steward.Controller.object(), [Oban.Job.t()]) ::
-              Steward.Spec.t()
+  @callback spec(Steward.Spec.t(), Steward.Controller.object()) :: Steward.Spec.t()
 
   @doc """
   Callback replacing `c:Oban.Worker.perform/1` in your workers.

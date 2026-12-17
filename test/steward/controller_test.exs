@@ -5,6 +5,7 @@ defmodule Steward.ControllerTest do
   alias Steward.Controller
   alias Steward.MockController
   alias Steward.MockProcessingController
+  alias Steward.MockWorker
 
   setup do
     stub_defaults(MockController)
@@ -350,6 +351,44 @@ defmodule Steward.ControllerTest do
           end)
         end
       end)
+    end
+  end
+
+  describe "spec/2" do
+    test "builds the spec from the loaded object" do
+      resource = insert_idle_resource()
+      resource_id = resource.id
+
+      expect(MockController, :load, fn [%{id: ^resource_id}] -> [{:ok, :loaded}] end)
+
+      expect(MockWorker, :spec, fn spec, :loaded ->
+        Steward.Spec.schedule(spec, MockWorker, %{some: :arg})
+      end)
+
+      assert {:ok, spec} = Controller.spec(MockController, resource.id)
+      assert {MockWorker, %{some: :arg}, _opts} = Steward.Spec.find_job(spec, MockWorker)
+    end
+
+    test "builds the spec of a cancelled resource" do
+      resource = insert_idle_resource(%{cancelled_at: from_now(-10)})
+      expect(MockWorker, :spec, fn spec, _ -> Steward.Spec.schedule(spec, MockWorker, %{}) end)
+
+      assert {:ok, %Steward.Spec{jobs: [_]}} = Controller.spec(MockController, resource)
+    end
+
+    test "returns {:error, :cancel} without cancelling when load/1 returns :cancel" do
+      resource = insert_idle_resource()
+      expect(MockController, :load, fn [_] -> [:cancel] end)
+
+      assert {:error, :cancel} = Controller.spec(MockController, resource)
+
+      resource = reload(resource)
+      refute resource.cancelled_at
+      assert resource.reconciliation_state == :idle
+    end
+
+    test "returns {:error, :not_found} for an unknown resource" do
+      assert {:error, :not_found} = Controller.spec(MockController, Ecto.UUID.generate())
     end
   end
 

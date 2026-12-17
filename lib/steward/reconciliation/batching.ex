@@ -62,20 +62,22 @@ defmodule Steward.Reconciliation.Batching do
     recheck_interval = Keyword.fetch!(opts, :executing_recheck_interval)
 
     update_opts = [
-      types: %{periodic_due_at: :utc_datetime_usec},
+      types: %{recheck_due_at: :utc_datetime_usec, periodic_due_at: :utc_datetime_usec},
       values: fn resource, now ->
         %{reconcile_interval: interval} =
           controller_from_string!(resource.controller).__steward_controller_config__()
 
-        # `min/2` picks the recheck interval over `:infinity`, as numbers sort before atoms.
-        interval =
-          if MapSet.member?(executing, {resource.controller, resource.id}),
-            do: min(interval, recheck_interval),
-            else: interval
+        recheck_due_at =
+          if MapSet.member?(executing, {resource.controller, resource.id}) do
+            DateTime.add(now, recheck_interval, :millisecond)
+          end
 
-        due_at = if interval != :infinity, do: DateTime.add(now, interval, :millisecond)
+        periodic_due_at =
+          if interval != :infinity do
+            DateTime.add(now, interval, :millisecond)
+          end
 
-        %{periodic_due_at: due_at}
+        %{recheck_due_at: recheck_due_at, periodic_due_at: periodic_due_at}
       end
     ]
 
@@ -83,24 +85,27 @@ defmodule Steward.Reconciliation.Batching do
       update(query, [r, v],
         set: [
           # Resources scheduled mid-reconciliation (see `Steward.Controller.schedule_resource!/2`)
-          # keep their `reconciliation_due_at`. All others are scheduled for periodic
-          # reconciliation, unless cancelled or their controller's `:reconcile_interval` is
-          # `:infinity`. Resources without a due time become `:idle`.
+          # keep their `reconciliation_due_at`. All others, unless cancelled, are scheduled for
+          # the earlier of their executing recheck and their periodic reconciliation, either of
+          # which may be missing (`LEAST` ignores NULLs). Resources without a due time become
+          # `:idle`.
           reconciliation_due_at:
             fragment(
-              "COALESCE(?, CASE WHEN ? IS NULL THEN ? END)",
+              "COALESCE(?, CASE WHEN ? IS NULL THEN LEAST(?, ?) END)",
               r.reconciliation_due_at,
               r.cancelled_at,
+              v.recheck_due_at,
               v.periodic_due_at
             ),
           reconciliation_state:
             fragment(
               """
-              CASE WHEN COALESCE(?, CASE WHEN ? IS NULL THEN ? END) IS NULL
+              CASE WHEN COALESCE(?, CASE WHEN ? IS NULL THEN LEAST(?, ?) END) IS NULL
               THEN 'idle' ELSE 'scheduled' END
               """,
               r.reconciliation_due_at,
               r.cancelled_at,
+              v.recheck_due_at,
               v.periodic_due_at
             ),
           reconciliation_state_set_at: ^now

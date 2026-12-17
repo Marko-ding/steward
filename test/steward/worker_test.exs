@@ -4,7 +4,7 @@ defmodule Steward.WorkerTest.UnmanagedWorker do
   use Steward.Worker
 
   @impl Steward.Worker
-  def spec(spec, _object, _jobs), do: spec
+  def spec(spec, _object), do: spec
 
   @impl Steward.Worker
   def perform(_job, object), do: {:ok, {:managed, object}}
@@ -17,7 +17,7 @@ defmodule Steward.WorkerTest.ManagedOnlyWorker do
   use Steward.Worker
 
   @impl Steward.Worker
-  def spec(spec, _object, _jobs), do: spec
+  def spec(spec, _object), do: spec
 
   @impl Steward.Worker
   def perform(_job, _object), do: :ok

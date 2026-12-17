@@ -3,6 +3,8 @@
 ### Added
 
 - `Steward.Spec.find_job/3` finds a job of a worker in the spec by its `:steward_key`.
+- `Steward.Controller.spec/2` builds a resource's spec as its reconciliation would, without
+  changing anything, also for cancelled resources.
 - `:steward_revision` option of `Steward.Spec.schedule/4` runs a job again once it finished
   and its revision changed, but never while it's still executing.
 - `Steward.Controller.upsert_resource/3` creates a resource or schedules the existing one with
@@ -28,6 +30,15 @@
 
 ### Changed
 
+- `c:Steward.Worker.spec/3` is now `c:Steward.Worker.spec/2`: it no longer receives the
+  resource's existing jobs, so that a spec only depends on the loaded object. Drop the third
+  argument from your workers' `spec` implementations. To run a job again, use
+  `:steward_revision`.
+
+- The docs recommend returning `:cancel` from `c:Steward.Controller.load/1` only when a
+  resource's domain entity is gone, and `Steward.Controller.cancel_resource!/2` for lifecycle
+  changes, so that `Steward.Controller.spec/2` can build the spec of a cancelled resource.
+
 - `Steward.Worker` schedules the resource's reconciliation a second after a job's run
   instead of right away, so that it usually sees the job in its terminal state. In Oban's
   `:manual` and `:inline` testing modes, it still schedules right away.
@@ -44,7 +55,7 @@
   the same order. The reconciliation calls it once per batch and controller.
 - `Steward.Plugin` polls every 30 seconds by default: `:reconcile_poll_interval` was `5_000`,
   `:lifeline_poll_interval` and `:prune_poll_interval` were `60_000`.
-- Reconciliation loads all resources of a batch before calling `c:Steward.Worker.spec/3`.
+- Reconciliation loads all resources of a batch before calling `c:Steward.Worker.spec/2`.
   Errors raised by `c:Steward.Controller.load/1` fail the whole batch instead of the single
   resource, and are no longer stored on the resource. The
   `[:steward, :reconciliation, :resource]` telemetry span no longer covers loading.

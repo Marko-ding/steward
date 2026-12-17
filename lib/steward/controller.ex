@@ -37,6 +37,13 @@ defmodule Steward.Controller do
 
   However, a recurring but infrequent reconciliation may serve as a safety net to protect against
   accidentally forgetting about the `process_resource/4` or `schedule_resource!/2` in a code path.
+
+  ## Resource lifecycle
+
+  Resource reconciliation is ended when `c:load/1` or `c:load_for_processing/2` return `:cancel`,
+  or upon an explicit call to `cancel_resource!/2`.
+
+  Reconciliation can be resumed with `resume_resource!/2` until the resource has been pruned.
   """
 
   @moduledoc since: "0.1.0"
@@ -57,7 +64,7 @@ defmodule Steward.Controller do
 
   @typedoc """
   Arbitrary domain data returned by `c:load/1` or `c:load_for_processing/1`, passed to
-  `c:Steward.Worker.spec/3`, `c:Steward.Worker.perform/2` and the `t:processor/0` of
+  `c:Steward.Worker.spec/2`, `c:Steward.Worker.perform/2` and the `t:processor/0` of
   `process_resource/4`.
   """
   @type object :: term
@@ -79,12 +86,11 @@ defmodule Steward.Controller do
 
   Returns a list with one result per resource, in the order of the given resources. Return
   `{:ok, object}` with arbitrary domain data, e.g. the domain entity the resource corresponds
-  to. The loaded object is passed to `c:Steward.Worker.spec/3`, `c:Steward.Worker.perform/2`,
+  to. The loaded object is passed to `c:Steward.Worker.spec/2`, `c:Steward.Worker.perform/2`,
   and to the function given to `Steward.Controller.process_resource/4`.
 
-  Return `:cancel` if a resource is not relevant anymore and should be removed from the
-  reconciliation loop. Its pending jobs are deleted, yet currently executing jobs continue
-  to run.
+  Return `:cancel` to stop reconciliation. The resource's pending jobs are deleted, yet
+  currently executing jobs continue to run.
 
   Implementation should be pure and must be free of side effects on Steward resources, including
   no calls to `schedule_resource!/2`.
@@ -100,7 +106,7 @@ defmodule Steward.Controller do
   Optional callback loading a single resource before `c:Steward.Worker.perform/2` and the
   function given to `Steward.Controller.process_resource/4`.
 
-  Implement it when these need less domain data than the workers' `c:Steward.Worker.spec/3`,
+  Implement it when these need less domain data than the workers' `c:Steward.Worker.spec/2`,
   to avoid loading everything for every job. Without it, single resources are loaded with
   `c:load/1`.
 
@@ -428,6 +434,34 @@ defmodule Steward.Controller do
 
     :ok
   end
+
+  @doc """
+  Builds the spec of a resource as a "dry-run" reconciliation.
+
+  Only reads: nothing is scheduled, cancelled or changed in Oban. Unlike the reconciliation,
+  this also builds the spec of a cancelled resource.
+
+  Use this to show a resource's desired jobs, or to read domain information like deadlines
+  from them with `Steward.Spec.find_job/3`.
+
+  Returns `{:error, :cancel}` if `c:load/1` returns `:cancel` for the resource, and
+  `{:error, :not_found}` if no resource has the given id.
+  """
+  @doc since: "0.2.0"
+  @spec spec(module, Resource.t() | Resource.id()) ::
+          {:ok, Steward.Spec.t()} | {:error, :cancel | :not_found}
+  def spec(controller, resource_or_id) do
+    with {:ok, resource} <- fetch_resource(controller, resource_or_id),
+         [{:ok, object}] <- safe_batch_apply(controller, :load, [resource]) do
+      {:ok, Steward.Reconciliation.build_spec(controller, object)}
+    else
+      [:cancel] -> {:error, :cancel}
+      {:error, :not_found} = error -> error
+    end
+  end
+
+  defp fetch_resource(_controller, %Resource{} = resource), do: {:ok, resource}
+  defp fetch_resource(controller, resource_id), do: get_resource(controller, resource_id)
 
   @doc """
   Schedules the given resource for asynchronous reconciliation.

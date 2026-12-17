@@ -18,7 +18,7 @@ defmodule Steward.Oban do
 
   @doc """
   Returns whether the given term is a job managed by Steward, i.e. a job scheduled through
-  a `c:Steward.Worker.spec/3`, as opposed to one inserted by hand.
+  a `c:Steward.Worker.spec/2`, as opposed to one inserted by hand.
   """
   @doc since: "0.1.0"
   defguard is_steward_job(job)

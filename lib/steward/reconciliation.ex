@@ -211,7 +211,7 @@ defmodule Steward.Reconciliation do
   defp plan_resource(steward, controller, resource, {:ok, object}, resource_jobs, acc, opts) do
     {desired, existing, cancelled} = acc
 
-    case spec_resource(steward, controller, resource, object, resource_jobs, opts) do
+    case spec_resource(steward, controller, resource, object, opts) do
       {:ok, desired_jobs} -> {desired ++ desired_jobs, existing ++ resource_jobs, cancelled}
       :error -> {desired, existing, cancelled}
     end
@@ -226,11 +226,11 @@ defmodule Steward.Reconciliation do
     |> Kernel.++(Enum.map(cancelled, &{&1, :previously_cancelled}))
   end
 
-  defp spec_resource(steward, controller, resource, object, existing_jobs, opts) do
+  defp spec_resource(steward, controller, resource, object, opts) do
     meta = %{steward: steward, controller: controller, resource: resource}
 
     Telemetry.span([:reconciliation, :resource], meta, fn ->
-      {{:ok, do_spec_resource(controller, resource, object, existing_jobs)}, meta}
+      {{:ok, do_spec_resource(controller, resource, object)}, meta}
     end)
   rescue
     e ->
@@ -244,11 +244,18 @@ defmodule Steward.Reconciliation do
       end
   end
 
-  defp do_spec_resource(controller, resource, object, existing_jobs) do
-    controller.workers()
-    |> Enum.reduce(Spec.new(), & &1.spec(&2, object, existing_jobs))
+  defp do_spec_resource(controller, resource, object) do
+    controller
+    |> build_spec(object)
     |> Map.fetch!(:jobs)
     |> Enum.map(&Plan.desired(resource, &1))
+  end
+
+  # Folds the controller's workers' `spec/2` over a new spec. Also used by
+  # `Steward.Controller.spec/2`.
+  @spec build_spec(module, term) :: Spec.t()
+  def build_spec(controller, object) do
+    Enum.reduce(controller.workers(), Spec.new(), & &1.spec(&2, object))
   end
 
   defp execute_plan(oban, actions) do

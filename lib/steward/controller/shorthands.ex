@@ -8,6 +8,7 @@ defmodule Steward.Controller.Shorthands do
   - `MyController.upsert_resource/2` for `Steward.Controller.upsert_resource/3`
   - `MyController.get_resource/1` for `Steward.Controller.get_resource/2`
   - `MyController.list_resources_by_meta/1` for `Steward.Controller.list_resources_by_meta/2`
+  - `MyController.spec/1` for `Steward.Controller.spec/2`
   - `MyController.schedule_resource!/1` for `Steward.Controller.schedule_resource!/2`
   - `MyController.schedule_resources/1` for `Steward.Controller.schedule_resources/2`
   - `MyController.process_resource/3` for `Steward.Controller.process_resource/4`
@@ -50,6 +51,11 @@ defmodule Steward.Controller.Shorthands do
       def list_resources_by_meta(meta) do
         Controller.list_resources_by_meta(__MODULE__, meta)
       end
+
+      @doc "See `Steward.Controller.spec/2`."
+      @spec spec(Resource.t() | Resource.id()) ::
+              {:ok, Steward.Spec.t()} | {:error, :cancel | :not_found}
+      def spec(resource_or_id), do: Controller.spec(__MODULE__, resource_or_id)
 
       @doc "See `Steward.Controller.schedule_resource!/2`."
       @spec schedule_resource!(Resource.t() | Resource.id()) :: Resource.t()

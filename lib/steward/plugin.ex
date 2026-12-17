@@ -33,7 +33,7 @@ defmodule Steward.Plugin do
       batches, so a run may exceed it by up to one batch. Resources still due afterwards are
       reconciled by the next run. Defaults to 10 minutes.
     * `:reconciliation_error_backoff` - how long after a failed reconciliation (i.e.
-      `c:Steward.Worker.spec/3` raised) a resource is reconciled again, in milliseconds.
+      `c:Steward.Worker.spec/2` raised) a resource is reconciled again, in milliseconds.
       The error is stored in the resource's `:reconciliation_error` field. Errors affecting a
       whole batch of resources, e.g. raised by `c:Steward.Controller.load/1`, back off the
       whole batch, without storing the error. Defaults to 1 hour.

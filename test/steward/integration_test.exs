@@ -45,7 +45,7 @@ defmodule Steward.IntegrationTest do
     use Steward.Worker, queue: :default
 
     @impl Steward.Worker
-    def spec(spec, order, _jobs) do
+    def spec(spec, order) do
       if order.paid_at do
         spec
       else
@@ -66,7 +66,7 @@ defmodule Steward.IntegrationTest do
     use Steward.Worker, queue: :default
 
     @impl Steward.Worker
-    def spec(spec, order, _jobs) do
+    def spec(spec, order) do
       if order.paid_at && !order.fulfilled?, do: schedule(spec), else: spec
     end
 

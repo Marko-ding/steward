@@ -16,14 +16,14 @@ defmodule Steward.ReconciliationTest do
 
     MockWorker
     |> stub_defaults()
-    |> stub(:spec, fn spec, _, _ -> spec end)
+    |> stub(:spec, fn spec, _ -> spec end)
 
     :ok
   end
 
   defp reconcile(opts \\ []), do: reconcile_all_due(TestOban, TestSteward, opts)
 
-  defp stub_spec(fun), do: stub(MockWorker, :spec, fn spec, _, _ -> fun.(spec) end)
+  defp stub_spec(fun), do: stub(MockWorker, :spec, fn spec, _ -> fun.(spec) end)
 
   defp reschedule(resource), do: Steward.Controller.schedule_resource!(MockController, resource)
 
@@ -47,12 +47,12 @@ defmodule Steward.ReconciliationTest do
 
       # Simulates a concurrent schedule (e.g. a job finishing) mid-reconciliation.
       MockWorker
-      |> expect(:spec, fn spec, resource, _existing_jobs ->
+      |> expect(:spec, fn spec, resource ->
         send(test_pid, :first_spec)
         reschedule(resource)
         spec
       end)
-      |> expect(:spec, fn spec, _resource, _existing_jobs ->
+      |> expect(:spec, fn spec, _resource ->
         send(test_pid, :second_spec)
         spec
       end)
@@ -87,6 +87,20 @@ defmodule Steward.ReconciliationTest do
       insert_job(resource, %{state: "executing"})
 
       {:ok, 1} = reconcile(executing_recheck_interval: :timer.seconds(10))
+
+      due_at = reload(resource).reconciliation_due_at
+      assert_between(due_at, from_now(9), from_now(10))
+    end
+
+    test "schedules the periodic reconciliation instead when it's due earlier" do
+      stub(MockController, :__steward_controller_config__, fn ->
+        %{reconcile_interval: :timer.seconds(10)}
+      end)
+
+      resource = insert_resource()
+      insert_job(resource, %{state: "executing"})
+
+      {:ok, 1} = reconcile()
 
       due_at = reload(resource).reconciliation_due_at
       assert_between(due_at, from_now(9), from_now(10))
@@ -175,12 +189,12 @@ defmodule Steward.ReconciliationTest do
       resource = insert_resource()
 
       MockWorker
-      |> expect(:spec, fn spec, resource, _ ->
+      |> expect(:spec, fn spec, resource ->
         reschedule(resource)
         spec
       end)
       # Reconciled again right away, not after the interval.
-      |> expect(:spec, fn spec, _, _ -> spec end)
+      |> expect(:spec, fn spec, _ -> spec end)
 
       {:ok, _} = reconcile()
 
@@ -216,7 +230,7 @@ defmodule Steward.ReconciliationTest do
     test "is not due again within the same run" do
       insert_resource()
       # Counts calls by message: an `expect/4` would fall back to the stub once exhausted.
-      stub(MockWorker, :spec, fn spec, _, _ ->
+      stub(MockWorker, :spec, fn spec, _ ->
         send(self(), :spec)
         spec
       end)
@@ -478,8 +492,8 @@ defmodule Steward.ReconciliationTest do
       assert [%{state: "scheduled"}] = resource_jobs(ctx.failing)
     end
 
-    test "handles errors raised by spec/3", ctx do
-      stub(MockWorker, :spec, fn spec, resource, _ ->
+    test "handles errors raised by spec/2", ctx do
+      stub(MockWorker, :spec, fn spec, resource ->
         if resource.id == ctx.failing.id, do: raise("spec failed")
         Spec.schedule(spec, MockWorker, %{})
       end)
@@ -491,7 +505,7 @@ defmodule Steward.ReconciliationTest do
     end
 
     test "reconciles the failing resource again after the backoff", ctx do
-      stub(MockWorker, :spec, fn spec, resource, _ ->
+      stub(MockWorker, :spec, fn spec, resource ->
         if resource.id == ctx.failing.id, do: raise("spec failed")
         spec
       end)
@@ -514,7 +528,7 @@ defmodule Steward.ReconciliationTest do
     end
 
     test "honors a custom :reconciliation_error_backoff", ctx do
-      stub(MockWorker, :spec, fn spec, resource, _ ->
+      stub(MockWorker, :spec, fn spec, resource ->
         if resource.id == ctx.failing.id, do: raise("spec failed")
         spec
       end)
@@ -643,7 +657,7 @@ defmodule Steward.ReconciliationTest do
     test "emits a resource exception event", %{ref: ref} do
       %{id: id} = insert_resource()
 
-      stub(MockWorker, :spec, fn _, _, _ -> raise "spec failed" end)
+      stub(MockWorker, :spec, fn _, _ -> raise "spec failed" end)
 
       {:ok, _} = reconcile()
 

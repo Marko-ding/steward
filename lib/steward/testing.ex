@@ -34,7 +34,7 @@ defmodule Steward.Testing do
   the reconciliation are reconciled in the same call.
 
   Unlike Steward's plugin, this function doesn't rescue errors: when a controller's
-  `c:Steward.Controller.load/1` or a worker's `c:Steward.Worker.spec/3` raises, or the
+  `c:Steward.Controller.load/1` or a worker's `c:Steward.Worker.spec/2` raises, or the
   reconciliation fails as a whole, the error is raised in the calling process.
 
   Returns `{:ok, resource_count}`, the number of reconciled resources.

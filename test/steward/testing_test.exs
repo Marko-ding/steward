@@ -13,7 +13,7 @@ defmodule Steward.TestingTest do
 
     MockWorker
     |> stub_defaults()
-    |> stub(:spec, fn spec, _, _ -> Spec.schedule(spec, MockWorker, %{}) end)
+    |> stub(:spec, fn spec, _ -> Spec.schedule(spec, MockWorker, %{}) end)
 
     :ok
   end
@@ -32,7 +32,7 @@ defmodule Steward.TestingTest do
 
     test "raises errors of single resources" do
       insert_resource()
-      stub(MockWorker, :spec, fn _, _, _ -> raise "spec failed" end)
+      stub(MockWorker, :spec, fn _, _ -> raise "spec failed" end)
 
       assert_raise RuntimeError, "spec failed", &reconcile/0
     end

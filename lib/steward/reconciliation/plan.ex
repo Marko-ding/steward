@@ -43,7 +43,7 @@ defmodule Steward.Reconciliation.Plan do
 
   alias Steward.Resource
 
-  # Identifies a job of a resource across reconciliations, see `c:Steward.Worker.spec/3`.
+  # Identifies a job of a resource across reconciliations, see `c:Steward.Worker.spec/2`.
   @type key ::
           {controller :: String.t(), Resource.id(), worker :: String.t(), key_hash :: String.t()}
 

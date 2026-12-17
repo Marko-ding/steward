@@ -13,7 +13,7 @@ defmodule Steward.Telemetry do
       loading the resources raised, or a database error).
 
     * `[:steward, :reconciliation, :resource, :start | :stop | :exception]` - a single
-      resource, i.e. its workers' `c:Steward.Worker.spec/3` calls. Metadata: `:steward`,
+      resource, i.e. its workers' `c:Steward.Worker.spec/2` calls. Metadata: `:steward`,
       `:controller`, `:resource`. An `:exception` event means the resource's reconciliation
       failed and was rescheduled after the `:reconciliation_error_backoff`; the error is also
       stored on the resource.

@@ -2,7 +2,7 @@
 
 defmodule Steward.Spec do
   @moduledoc """
-  The jobs a resource's workers desire, built by their `c:Steward.Worker.spec/3` callbacks.
+  The jobs a resource's workers desire, built by their `c:Steward.Worker.spec/2` callbacks.
 
   Steward reconciles a resource's jobs in Oban's queues against its spec, inserting, updating
   and deleting jobs as needed. Add jobs to the spec with `schedule/4`.
@@ -42,7 +42,7 @@ defmodule Steward.Spec do
     * `:steward_revision` - which run of the job: Steward runs the job again once it
       finished and the revision changed, but never while a previous run is still executing.
       Any term, hashed when scheduled. Defaults to `nil`, so a job runs once. See
-      "Job identity and reruns" in `c:Steward.Worker.spec/3`.
+      "Job identity and reruns" in `c:Steward.Worker.spec/2`.
     * `:scheduled_at` - when to run the job. Defaults to immediately.
     * `:queue`, `:priority`, `:max_attempts`, `:tags` - as in `Oban.Job.new/2`.
 

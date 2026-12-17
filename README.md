@@ -134,7 +134,7 @@ All of Steward's active components will only run on Oban's peer leader node.
 > If you enable Oban's pruner with its `:pruner` option, make sure you do not rely
 > on Steward's job uniqueness in your workers. Steward runs a job with same key again
 > once its latest run was pruned. Instead, we advise that your worker's `c:Steward.Worker.perform/2`
-> implementation mutates application state in a way that `c:Steward.Worker.spec/3`
+> implementation mutates application state in a way that `c:Steward.Worker.spec/2`
 > preconditions are invalidated.
 
 <!-- MDOC:pruner-warning -->
@@ -164,16 +164,16 @@ defmodule MyApp.OrderController do
     orders =
       from(o in MyApp.Order,
         where: o.id in ^Enum.map(resources, & &1.id),
-        select: {u.id, u}
+        select: {o.id, o}
       )
       |> Repo.all()
       |> Map.new()
 
     Enum.map(resources, fn %{id: order_id} ->
       case Map.get(orders, order_id) do
-        # Returning :cancel stops reconciliation of the resource object.
-        %{state: :cancelled} -> :cancel
-        # The loaded object, passed to the workers' spec/3 and perform/2.
+        # The order was deleted: returning :cancel ends the resource's lifecycle.
+        nil -> :cancel
+        # The loaded object, passed to the workers' spec/2 and perform/2.
         order -> {:ok, order}
       end
     end)
@@ -183,17 +183,14 @@ end
 
 <!-- MDOC:controller-example -->
 
-`load/1` loads everything the workers' `spec/3` need, for a whole batch of resources. If
+`load/1` loads everything the workers' `spec/2` need, for a whole batch of resources. If
 `perform/2` needs less, implement the optional `load_for_processing/1` callback, which loads
 a single resource before a job runs and in `process_resource/4`.
 
 ```elixir
 @impl Steward.Controller
 def load_for_processing(resource) do
-  case Repo.get(MyApp.Order, resource.id) do
-    %{state: :cancelled} -> :cancel
-    order -> {:ok, order}
-  end
+  if order = Repo.get(MyApp.Order, resource.id), do: {:ok, order}, else: :cancel
 end
 ```
 
@@ -208,7 +205,7 @@ defmodule MyApp.Steward.FulfillOrderWorker do
   use Steward.Worker, queue: :default, max_attempts: 5
 
   @impl Steward.Worker
-  def spec(spec, order, _existing_resource_jobs) do
+  def spec(spec, order) do
     if order.fulfilled do
       spec
     else
@@ -218,7 +215,7 @@ defmodule MyApp.Steward.FulfillOrderWorker do
 
   @impl Steward.Worker
   def perform(_oban_job, order) do
-    # Invalidates the order.fulfilled precondition in spec/3.
+    # Invalidates the order.fulfilled precondition in spec/2.
     MyApp.Orders.mark_fulfilled!(order)
     :ok
   end
