@@ -183,6 +183,20 @@ end
 
 <!-- MDOC:controller-example -->
 
+`load/1` loads everything the workers' `spec/3` need, for a whole batch of resources. If
+`perform/2` needs less, implement the optional `load_for_processing/1` callback, which loads
+a single resource before a job runs and in `process_resource/4`.
+
+```elixir
+@impl Steward.Controller
+def load_for_processing(resource) do
+  case Repo.get(MyApp.Order, resource.id) do
+    %{state: :cancelled} -> :cancel
+    order -> {:ok, order}
+  end
+end
+```
+
 See `Steward.Controller` for more information.
 
 #### Defining a worker

@@ -46,6 +46,7 @@ defmodule Steward.MixProject do
         Core: [
           Steward,
           Steward.Controller,
+          Steward.Controller.Shorthands,
           Steward.Worker,
           Steward.Spec,
           Steward.Resource,

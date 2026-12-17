@@ -1,7 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 
 defmodule Steward.Controller.Shorthands do
-  @moduledoc false
+  @moduledoc """
+  Provides shorthands for `Steward.Controller` functions.
+
+  - `MyController.create_resource/2` for `Steward.Controller.create_resource/3`
+  - `MyController.upsert_resource/2` for `Steward.Controller.upsert_resource/3`
+  - `MyController.get_resource/1` for `Steward.Controller.get_resource/2`
+  - `MyController.list_resources_by_meta/1` for `Steward.Controller.list_resources_by_meta/2`
+  - `MyController.schedule_resource!/1` for `Steward.Controller.schedule_resource!/2`
+  - `MyController.schedule_resources/1` for `Steward.Controller.schedule_resources/2`
+  - `MyController.process_resource/3` for `Steward.Controller.process_resource/4`
+  - `MyController.cancel_resource!/1` for `Steward.Controller.cancel_resource!/2`
+  - `MyController.resume_resource!/1` for `Steward.Controller.resume_resource!/2`
+  """
 
   # Defines shorthands for the functions in `Steward.Controller` that take the controller as
   # first argument, e.g. `MyController.schedule_resource!(id)`. Used by `use Steward.Controller`.

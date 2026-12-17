@@ -8,6 +8,7 @@ defmodule Steward.TestUtils do
   import Mox
   import Steward.Utils
   alias Steward.MockController
+  alias Steward.MockProcessingController
   alias Steward.MockWorker
   alias Steward.Resource
   alias Steward.TestRepo
@@ -45,6 +46,14 @@ defmodule Steward.TestUtils do
     |> stub(:__steward__, fn -> Steward.TestSteward end)
     |> stub(:__steward_controller_config__, fn -> %{reconcile_interval: :infinity} end)
     |> stub(:load, fn resources -> Enum.map(resources, &{:ok, &1}) end)
+    |> stub(:workers, fn -> [MockWorker] end)
+  end
+
+  # Doesn't stub `load/1`: calling it fails the test.
+  def stub_defaults(MockProcessingController) do
+    MockProcessingController
+    |> stub(:__steward__, fn -> Steward.TestSteward end)
+    |> stub(:__steward_controller_config__, fn -> %{reconcile_interval: :infinity} end)
     |> stub(:workers, fn -> [MockWorker] end)
   end
 

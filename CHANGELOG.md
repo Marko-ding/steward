@@ -18,6 +18,9 @@
 - `:delete_max_age` plugin option deletes resources some time after they were pruned.
   Disabled by default.
 - `Steward.Oban.is_steward_job/1` guard tells Steward-managed jobs apart from plain jobs.
+- Optional `c:Steward.Controller.load_for_processing/1` callback loads a single resource for
+  `c:Steward.Worker.perform/2` and `Steward.Controller.process_resource/4`, e.g. with less
+  data than the reconciliation needs. Without it, `c:Steward.Controller.load/1` is used.
 
 ### Changed
 

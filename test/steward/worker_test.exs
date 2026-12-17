@@ -26,6 +26,7 @@ end
 defmodule Steward.WorkerTest do
   use Steward.DataCase
   alias Steward.MockController
+  alias Steward.MockProcessingController
   alias Steward.MockWorker
 
   setup do
@@ -56,6 +57,21 @@ defmodule Steward.WorkerTest do
       resource_id = resource.id
       expect(MockController, :load, fn [%{id: ^resource_id}] -> [{:ok, :loaded}] end)
       expect(MockWorker, :perform, fn ^job, :loaded -> :ok end)
+
+      assert Steward.Worker.perform(job) == :ok
+    end
+
+    test "loads the object with load_for_processing/1 instead of load/1" do
+      stub_defaults(MockProcessingController)
+      resource = insert_idle_resource(%{controller: "Steward.MockProcessingController"})
+      job = job(resource)
+      resource_id = resource.id
+
+      expect(MockProcessingController, :load_for_processing, fn %{id: ^resource_id} ->
+        {:ok, :loaded_for_processing}
+      end)
+
+      expect(MockWorker, :perform, fn ^job, :loaded_for_processing -> :ok end)
 
       assert Steward.Worker.perform(job) == :ok
     end

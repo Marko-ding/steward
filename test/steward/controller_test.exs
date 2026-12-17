@@ -4,6 +4,7 @@ defmodule Steward.ControllerTest do
   use Steward.DataCase
   alias Steward.Controller
   alias Steward.MockController
+  alias Steward.MockProcessingController
 
   setup do
     stub_defaults(MockController)
@@ -200,6 +201,34 @@ defmodule Steward.ControllerTest do
                end)
 
       refute scheduled?(resource)
+    end
+
+    test "loads the resource with load_for_processing/1 instead of load/1" do
+      stub_defaults(MockProcessingController)
+      resource = insert_idle_resource(%{controller: "Steward.MockProcessingController"})
+      resource_id = resource.id
+
+      expect(MockProcessingController, :load_for_processing, fn %{id: ^resource_id} ->
+        {:ok, :loaded_for_processing}
+      end)
+
+      assert :ok =
+               Controller.process_resource(MockProcessingController, resource, fn
+                 :loaded_for_processing -> {false, :ok}
+               end)
+    end
+
+    test "cancels the resource and returns :cancelled when load_for_processing/1 loads it as :cancel" do
+      stub_defaults(MockProcessingController)
+      resource = insert_idle_resource(%{controller: "Steward.MockProcessingController"})
+      expect(MockProcessingController, :load_for_processing, fn _ -> :cancel end)
+
+      assert :cancelled =
+               Controller.process_resource(MockProcessingController, resource, fn _ ->
+                 flunk("fun must not be called")
+               end)
+
+      assert reload(resource).cancelled_at
     end
 
     test "schedules the resource when fun asks for it" do

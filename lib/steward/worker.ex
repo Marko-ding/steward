@@ -105,7 +105,8 @@ defmodule Steward.Worker do
   Callback replacing `c:Oban.Worker.perform/1` in your workers.
 
   `Steward.Worker` implements the default `c:Oban.Worker.perform/1`. It loads the resource's
-  object by calling `c:Steward.Controller.load/1` on its controller and passes the loaded object as the second
+  object with its controller's `c:Steward.Controller.load_for_processing/1`, or
+  `c:Steward.Controller.load/1` if not implemented, and passes the loaded object as the second
   argument to `c:Steward.Worker.perform/2`. Afterwards, it schedules the resource for
   reconciliation if the job is about to enter a terminal state, i.e. it succeeded, was
   discarded or cancelled, or failed its last attempt.

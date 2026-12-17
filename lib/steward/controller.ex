@@ -4,18 +4,18 @@ defmodule Steward.Controller do
   @moduledoc """
   A controller groups resources of one type and defines the workers to reconcile for them.
 
-  The centralized `c:load/1` callback is used to load domain data for
-  reconciliation and worker runs.
+  The centralized `c:load/1` callback is used to load domain data for reconciliation.
+
+  The optional `c:load_for_processing/1` callback loads a single resource for worker runs and
+  `process_resource/4`, when they need less data than the reconciliation.
 
   ## Using this module
 
       #{Steward.Utils.extract_from_readme("controller-example")}
 
   `use Steward.Controller` also defines shorthands for managing the controller's resources,
-  e.g. `MyController.schedule_resource!(id)` for `schedule_resource!(MyController, id)`. See
-  `create_resource/3`, `upsert_resource/3`, `get_resource/2`, `list_resources_by_meta/2`,
-  `schedule_resource!/2`, `schedule_resources/2`, `process_resource/4`, `cancel_resource!/2` and
-  `resume_resource!/2`.
+  e.g. `MyController.schedule_resource!(id)` for `schedule_resource!(MyController, id)`.
+  See `Steward.Controller.Shorthands`.
 
   ## Options
 
@@ -56,8 +56,9 @@ defmodule Steward.Controller do
   @type processor :: (object -> {boolean, term})
 
   @typedoc """
-  Arbitrary domain data returned by `c:load/1`, passed to `c:Steward.Worker.spec/3`,
-  `c:Steward.Worker.perform/2` and the `t:processor/0` of `process_resource/4`.
+  Arbitrary domain data returned by `c:load/1` or `c:load_for_processing/1`, passed to
+  `c:Steward.Worker.spec/3`, `c:Steward.Worker.perform/2` and the `t:processor/0` of
+  `process_resource/4`.
   """
   @type object :: term
 
@@ -87,9 +88,30 @@ defmodule Steward.Controller do
 
   Implementation should be pure and must be free of side effects on Steward resources, including
   no calls to `schedule_resource!/2`.
+
+  The reconciliation calls this callback once per batch of resources. Single resources, i.e.
+  in `c:Steward.Worker.perform/2` and `process_resource/4`, are loaded with
+  `c:load_for_processing/1` if implemented, and with this callback otherwise.
   """
   @doc since: "0.1.0"
   @callback load([Steward.Resource.t()]) :: [{:ok, object} | :cancel]
+
+  @doc """
+  Optional callback loading a single resource before `c:Steward.Worker.perform/2` and the
+  function given to `Steward.Controller.process_resource/4`.
+
+  Implement it when these need less domain data than the workers' `c:Steward.Worker.spec/3`,
+  to avoid loading everything for every job. Without it, single resources are loaded with
+  `c:load/1`.
+
+  Returns `{:ok, object}` or `:cancel` like `c:load/1`. It must return `:cancel` in exactly
+  the cases `c:load/1` does: otherwise jobs would run for resources the reconciliation
+  cancels, or be cancelled for resources it keeps.
+  """
+  @doc since: "0.2.0"
+  @callback load_for_processing(Steward.Resource.t()) :: {:ok, object} | :cancel
+
+  @optional_callbacks load_for_processing: 1
 
   defmacro __using__(opts) do
     # Expand aliases (e.g. the `:steward` module) as if inside a function, so they become
@@ -297,10 +319,11 @@ defmodule Steward.Controller do
   Loads a resource, processes it through a handler, and optionally schedules it for
   reconciliation.
 
-  `fun` receives the loaded object (see `c:load/1`) and returns `{schedule?, result}`. When `schedule?`
-  is true, the resource is scheduled for reconciliation. `result` is returned.
+  `fun` receives the loaded object (see `c:load_for_processing/1`) and returns
+  `{schedule?, result}`. When `schedule?` is true, the resource is scheduled for
+  reconciliation. `result` is returned.
 
-  If `c:Steward.Controller.load/1` returns `:cancel` for the resource, `fun` is not called and this function
+  If loading returns `:cancel` for the resource, `fun` is not called and this function
   returns `:cancelled`. The resource is cancelled and the resource's next reconciliation
   will delete its pending jobs.
 
@@ -366,7 +389,7 @@ defmodule Steward.Controller do
   defp do_process_resource(controller, resource, fun, opts) do
     schedule_on_error? = Keyword.get(opts, :schedule_on_error, true)
 
-    case load_one(controller, resource) do
+    case load_for_processing(controller, resource) do
       {:ok, loaded_object} ->
         {schedule?, result} =
           try do
@@ -530,9 +553,13 @@ defmodule Steward.Controller do
             "resource #{inspect(resource_id(resource_or_id))} not found"
   end
 
-  defp load_one(controller, resource) do
-    [loaded] = safe_batch_apply(controller, :load, [resource])
-    loaded
+  defp load_for_processing(controller, resource) do
+    if function_exported?(controller, :load_for_processing, 1) do
+      controller.load_for_processing(resource)
+    else
+      [loaded] = safe_batch_apply(controller, :load, [resource])
+      loaded
+    end
   end
 
   defp repo(controller), do: controller.__steward__().__steward_config__().repo
