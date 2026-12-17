@@ -11,6 +11,7 @@ defmodule Steward.Worker do
 
   @moduledoc since: "0.1.0"
 
+  import Oban.Period, only: [is_valid_period: 1]
   import Steward.Oban, only: [is_steward_job: 1, resource_pk_from_job!: 1]
   import Steward.Utils, only: [controller_from_string!: 1]
   alias Steward.Controller
@@ -212,10 +213,12 @@ defmodule Steward.Worker do
   defp process_job(job, resource) do
     {:ok, worker} = Oban.Worker.from_string(job.worker)
 
+    # Results other than errors and snoozes end the job. This includes unexpected results,
+    # like snoozes with an invalid period, which Oban treats as a success.
     case worker.perform(job, resource) do
-      key when key in ~w[ok discard]a -> {true, key}
-      {key, _} = result when key in ~w[ok discard cancel]a -> {true, result}
-      any_error_result -> {not_retryable?(job), any_error_result}
+      {:snooze, period} = result when is_valid_period(period) -> {false, result}
+      {:error, _} = result -> {not_retryable?(job), result}
+      result -> {true, result}
     end
   end
 

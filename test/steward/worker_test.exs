@@ -80,6 +80,24 @@ defmodule Steward.WorkerTest do
       end
     end
 
+    for result <- [nil, :error, {:noreply, :value}, {:snooze, -1}] do
+      test "returns unexpected #{inspect(result)} and schedules the resource", %{
+        resource: resource
+      } do
+        expect(MockWorker, :perform, fn _, _ -> unquote(Macro.escape(result)) end)
+
+        assert Steward.Worker.perform(job(resource)) == unquote(Macro.escape(result))
+        assert scheduled?(resource)
+      end
+    end
+
+    test "doesn't schedule the resource on a snooze in the last attempt", %{resource: resource} do
+      expect(MockWorker, :perform, fn _, _ -> {:snooze, 60} end)
+
+      assert Steward.Worker.perform(last_attempt(resource)) == {:snooze, 60}
+      refute scheduled?(resource)
+    end
+
     test "schedules the resource on an error in the last attempt", %{resource: resource} do
       expect(MockWorker, :perform, fn _, _ -> {:error, :reason} end)
 

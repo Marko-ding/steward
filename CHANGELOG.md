@@ -56,6 +56,16 @@
 - `Steward.Plugin` reconciles batches of 50 resources by default: `:reconcile_batch_size` was
   `10`.
 
+### Fixed
+
+- `Steward.Worker` no longer schedules the resource when a job snoozes in its last attempt,
+  since the job isn't finished yet.
+
+- `Steward.Worker` treats unexpected results of `c:Steward.Worker.perform/2`, like `nil`, a
+  bare `:error` or a snooze with an invalid period, as the end of the job and schedules the
+  resource, matching Oban, which counts them as a success. Before, they were handled like
+  errors and only scheduled the resource in the last attempt.
+
 ## [0.1.0] - 2026-11-17
 
 Initial alpha release.
