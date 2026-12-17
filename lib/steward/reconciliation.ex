@@ -69,12 +69,12 @@ defmodule Steward.Reconciliation do
     end
   end
 
-  # With `with_scheduled: true`, resources scheduled for later are reconciled as well, once
-  # each, see `Steward.Testing.reconcile/3`.
+  # With `with_scheduled: true`, all resources scheduled when the call starts are reconciled,
+  # whatever their due time, see `Steward.Testing.reconcile/3`.
   defp scope(opts) do
     if Keyword.fetch!(opts, :with_scheduled) do
       since = DateTime.utc_now()
-      &Query.where_due_or_scheduled_before(&1, since)
+      &Query.where_scheduled_before(&1, since)
     else
       &Query.where_due/1
     end

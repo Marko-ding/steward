@@ -70,18 +70,15 @@ defmodule Steward.Controller.Query do
     |> where([r], r.reconciliation_due_at <= ^DateTime.utc_now())
   end
 
-  # Resources that are due, or were scheduled for later before `since`. Resources released by
-  # a reconciliation after `since` aren't included unless due, so that rescheduling them (e.g.
-  # periodically) doesn't reconcile them again. See `Steward.Testing.reconcile/3`.
+  # Resources scheduled before `since`, whatever their due time. Resources released by a
+  # reconciliation after `since` aren't included, so that rescheduling them (e.g. periodically)
+  # doesn't reconcile them again. See `Steward.Testing.reconcile/3`.
   @doc false
-  @spec where_due_or_scheduled_before(Ecto.Query.t(), DateTime.t()) :: Ecto.Query.t()
-  def where_due_or_scheduled_before(query, since) do
+  @spec where_scheduled_before(Ecto.Query.t(), DateTime.t()) :: Ecto.Query.t()
+  def where_scheduled_before(query, since) do
     query
     |> where([r], r.reconciliation_state == :scheduled)
-    |> where(
-      [r],
-      r.reconciliation_due_at <= ^DateTime.utc_now() or r.reconciliation_state_set_at < ^since
-    )
+    |> where([r], r.reconciliation_state_set_at < ^since)
   end
 
   # Resources not due at `now`: idle, scheduled for later, or reconciling without having been

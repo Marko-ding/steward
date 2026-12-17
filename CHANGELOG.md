@@ -4,7 +4,7 @@
 
 - `Steward.Spec.find_job/3` finds a job of a worker in the spec by its `:steward_key`.
 - `:with_scheduled` option of `Steward.Testing.reconcile/3` also reconciles resources
-  scheduled for later, once each.
+  scheduled for later: every resource scheduled when the call starts.
 - `Steward.Spec.new/0` is public, e.g. to call a worker's `c:Steward.Worker.spec/2` directly.
 - `Steward.Controller.spec/2` builds a resource's spec as its reconciliation would, without
   changing anything, also for cancelled resources.

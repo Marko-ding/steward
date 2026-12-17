@@ -41,17 +41,26 @@ defmodule Steward.Testing do
 
   Returns `{:ok, resource_count}`, the number of reconciled resources.
 
+  `oban` defaults to `Oban`, also when only `steward` and `opts` are given, e.g.
+  `reconcile(MyApp.Steward, with_scheduled: true)`.
+
   ## Options
 
     * `:with_scheduled` - also reconcile resources scheduled for later, e.g. a second after one
-      of their jobs ran, or when their `:reconcile_interval` elapses. Each of them is reconciled
-      once per call, even if the reconciliation schedules it again. Defaults to `false`.
+      of their jobs ran. Every resource that is scheduled when the call starts is reconciled,
+      whatever its due time. Defaults to `false`.
   """
   @doc since: "0.1.0"
   @spec reconcile(module) :: {:ok, non_neg_integer}
-  @spec reconcile(Oban.name(), module) :: {:ok, non_neg_integer}
+  @spec reconcile(Oban.name() | module, module | keyword) :: {:ok, non_neg_integer}
   @spec reconcile(Oban.name(), module, keyword) :: {:ok, non_neg_integer}
-  def reconcile(oban \\ Oban, steward, opts \\ []) do
+  def reconcile(oban \\ Oban, steward, opts \\ [])
+
+  # `reconcile(steward, opts)`: the defaults above bind `steward` to `oban` and the options to
+  # `steward`. A keyword list is never a Steward module, so this is unambiguous.
+  def reconcile(steward, opts, []) when is_list(opts), do: reconcile(Oban, steward, opts)
+
+  def reconcile(oban, steward, opts) do
     validate_schema!(opts, with_scheduled: :boolean)
 
     Reconciliation.reconcile_all_due(oban, steward, Keyword.put(opts, :raise_errors, true))

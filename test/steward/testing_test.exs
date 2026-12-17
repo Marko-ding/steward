@@ -68,6 +68,19 @@ defmodule Steward.TestingTest do
       assert reload(resource).reconciliation_state == :scheduled
     end
 
+    test "accepts options without the Oban name, defaulting it to Oban" do
+      insert_resource(%{
+        reconciliation_due_at: from_now(10),
+        reconciliation_state_set_at: from_now(-1)
+      })
+
+      # The test suite's `Steward.TestOban` isn't named `Oban`, so the reconciliation's Oban
+      # calls would fail: the call reached the reconciliation with the right arguments.
+      assert_raise RuntimeError, ~r/No Oban instance named `Oban`/, fn ->
+        Steward.Testing.reconcile(TestSteward, with_scheduled: true)
+      end
+    end
+
     test "raises for unknown options" do
       assert_raise ArgumentError, fn ->
         Steward.Testing.reconcile(TestOban, TestSteward, unknown: true)
