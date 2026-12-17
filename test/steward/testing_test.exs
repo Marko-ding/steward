@@ -30,6 +30,50 @@ defmodule Steward.TestingTest do
       assert [_job] = resource_jobs(resource)
     end
 
+    test "leaves resources scheduled for later alone" do
+      resource = insert_resource(%{reconciliation_due_at: from_now(10)})
+
+      assert {:ok, 0} = reconcile()
+
+      assert reload(resource).reconciliation_state == :scheduled
+    end
+
+    test "reconciles resources scheduled for later with with_scheduled: true" do
+      resource =
+        insert_resource(%{
+          reconciliation_due_at: from_now(10),
+          reconciliation_state_set_at: from_now(-1)
+        })
+
+      assert {:ok, 1} = Steward.Testing.reconcile(TestOban, TestSteward, with_scheduled: true)
+
+      assert reload(resource).reconciliation_state == :idle
+      assert [_job] = resource_jobs(resource)
+    end
+
+    test "reconciles resources once with with_scheduled: true, even if rescheduled" do
+      stub(MockController, :__steward_controller_config__, fn ->
+        %{reconcile_interval: :timer.seconds(10)}
+      end)
+
+      resource =
+        insert_resource(%{
+          reconciliation_due_at: from_now(10),
+          reconciliation_state_set_at: from_now(-1)
+        })
+
+      assert {:ok, 1} = Steward.Testing.reconcile(TestOban, TestSteward, with_scheduled: true)
+
+      # Scheduled for its next periodic reconciliation, which the call left alone.
+      assert reload(resource).reconciliation_state == :scheduled
+    end
+
+    test "raises for unknown options" do
+      assert_raise ArgumentError, fn ->
+        Steward.Testing.reconcile(TestOban, TestSteward, unknown: true)
+      end
+    end
+
     test "raises errors of single resources" do
       insert_resource()
       stub(MockWorker, :spec, fn _, _ -> raise "spec failed" end)

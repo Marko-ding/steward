@@ -229,7 +229,7 @@ See `Steward.Worker` for more information.
 #### Testing
 
 Oban doesn't run plugins in its `:manual` and `:inline` testing modes, so Steward's
-reconciliation loop won't run in your tests. Trigger it with `Steward.Testing.reconcile/2`:
+reconciliation loop won't run in your tests. Trigger it with `Steward.Testing.reconcile/3`:
 
 <!-- MDOC:testing-example -->
 

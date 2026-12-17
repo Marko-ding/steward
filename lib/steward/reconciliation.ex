@@ -32,7 +32,8 @@ defmodule Steward.Reconciliation do
       reconcile_time_budget: :timeout,
       reconciliation_error_backoff: :non_neg_integer,
       executing_recheck_interval: :pos_integer,
-      raise_errors: :boolean
+      raise_errors: :boolean,
+      with_scheduled: :boolean
     )
 
     opts =
@@ -42,7 +43,8 @@ defmodule Steward.Reconciliation do
           reconcile_time_budget: @default_reconcile_time_budget,
           reconciliation_error_backoff: @default_reconciliation_error_backoff,
           executing_recheck_interval: @default_executing_recheck_interval,
-          raise_errors: false
+          raise_errors: false,
+          with_scheduled: false
         ],
         opts
       )
@@ -52,7 +54,8 @@ defmodule Steward.Reconciliation do
 
       Telemetry.span([:reconciliation], meta, fn ->
         deadline = deadline(Keyword.fetch!(opts, :reconcile_time_budget))
-        measurements = reconcile_due_in_batches_until_done(oban, steward, deadline, opts)
+        scope = scope(opts)
+        measurements = reconcile_due_in_batches_until_done(oban, steward, scope, deadline, opts)
 
         {{:ok, measurements.resource_count}, measurements, meta}
       end)
@@ -66,17 +69,29 @@ defmodule Steward.Reconciliation do
     end
   end
 
+  # With `with_scheduled: true`, resources scheduled for later are reconciled as well, once
+  # each, see `Steward.Testing.reconcile/3`.
+  defp scope(opts) do
+    if Keyword.fetch!(opts, :with_scheduled) do
+      since = DateTime.utc_now()
+      &Query.where_due_or_scheduled_before(&1, since)
+    else
+      &Query.where_due/1
+    end
+  end
+
   # Reconciles batches until no resource is due or the time budget is spent. The budget is
   # checked between batches, so a run may exceed it by up to one batch. Resources left due
   # are reconciled by the next run.
   defp reconcile_due_in_batches_until_done(
          oban,
          steward,
+         scope,
          deadline,
          opts,
          acc \\ %{batch_count: 0, resource_count: 0}
        ) do
-    case reconcile_batch(oban, steward, &Query.where_due/1, opts) do
+    case reconcile_batch(oban, steward, scope, opts) do
       0 ->
         acc
 
@@ -89,7 +104,7 @@ defmodule Steward.Reconciliation do
         if past_deadline?(deadline) do
           acc
         else
-          reconcile_due_in_batches_until_done(oban, steward, deadline, opts, acc)
+          reconcile_due_in_batches_until_done(oban, steward, scope, deadline, opts, acc)
         end
     end
   end

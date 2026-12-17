@@ -17,6 +17,12 @@ defmodule Steward.Worker do
   alias Steward.Controller
   alias Steward.UnmanagedJobError
 
+  # The resource is reconciled this long after a run, rather than right away: the run schedules
+  # it from within the job, before Oban moved the job out of `executing`, and a reconciliation
+  # seeing it still executing would have to recheck it later (see `:executing_recheck_interval`
+  # of `Steward.Plugin`). Short, as it delays every job a run's outcome leads to.
+  @post_run_reconcile_delay :timer.seconds(1)
+
   @doc """
   Called as part of the resource reconciliation to calculate the desired execution plan.
 
@@ -111,8 +117,8 @@ defmodule Steward.Worker do
   argument to `c:Steward.Worker.perform/2`. Afterwards, it schedules the resource for
   reconciliation if the job is about to enter a terminal state, i.e. it succeeded, was
   discarded or cancelled, or failed its last attempt. The reconciliation is due a second
-  later, so that it usually sees the job in its terminal state (right away in Oban's
-  `:manual` and `:inline` testing modes).
+  later, so that it usually sees the job in its terminal state. In tests, see the
+  `:with_scheduled` option of `Steward.Testing.reconcile/3`.
 
   ## Terminal states outside of `perform/2`
 
@@ -191,7 +197,7 @@ defmodule Steward.Worker do
         result =
           Controller.process_resource(controller, resource, &process_job(job, &1),
             schedule_on_error: not_retryable?(job),
-            schedule_delay: post_run_reconcile_delay(job)
+            schedule_delay: @post_run_reconcile_delay
           )
 
         if result == :cancelled do
@@ -233,16 +239,4 @@ defmodule Steward.Worker do
   end
 
   defp not_retryable?(job), do: job.attempt >= job.max_attempts
-
-  # The resource is reconciled this long after a run, rather than right away: the run schedules
-  # it from within the job, before Oban moved the job out of `executing`, and a reconciliation
-  # seeing it still executing would have to recheck it later (see `:executing_recheck_interval`
-  # of `Steward.Plugin`). Short, as it delays every job a run's outcome leads to.
-  # Disabled in testing where jobs run synchronously (e.g. in `Oban.drain_queue/2`).
-  defp post_run_reconcile_delay(job) do
-    case job.conf do
-      %Oban.Config{testing: testing} when testing != :disabled -> 0
-      _ -> :timer.seconds(1)
-    end
-  end
 end

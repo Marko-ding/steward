@@ -40,7 +40,7 @@ defmodule Steward.Controller do
 
   ## Resource lifecycle
 
-  Resource reconciliation is ended when `c:load/1` or `c:load_for_processing/2` return `:cancel`,
+  Resource reconciliation is ended when `c:load/1` or `c:load_for_processing/1` return `:cancel`,
   or upon an explicit call to `cancel_resource!/2`.
 
   Reconciliation can be resumed with `resume_resource!/2` until the resource has been pruned.

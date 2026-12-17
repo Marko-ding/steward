@@ -23,7 +23,10 @@ defmodule Steward.Spec do
 
   @allowed_opts ~w[steward_key steward_revision scheduled_at queue priority max_attempts tags]a
 
-  @doc false
+  @doc """
+  Builds an empty spec.
+  """
+  @doc since: "0.2.0"
   @spec new() :: t
   def new, do: %__MODULE__{jobs: []}
 

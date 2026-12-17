@@ -3,6 +3,9 @@
 ### Added
 
 - `Steward.Spec.find_job/3` finds a job of a worker in the spec by its `:steward_key`.
+- `:with_scheduled` option of `Steward.Testing.reconcile/3` also reconciles resources
+  scheduled for later, once each.
+- `Steward.Spec.new/0` is public, e.g. to call a worker's `c:Steward.Worker.spec/2` directly.
 - `Steward.Controller.spec/2` builds a resource's spec as its reconciliation would, without
   changing anything, also for cancelled resources.
 - `:steward_revision` option of `Steward.Spec.schedule/4` runs a job again once it finished
@@ -30,8 +33,7 @@
 
 ### Changed
 
-- `c:Steward.Worker.spec/3` is now `c:Steward.Worker.spec/2`: it no longer receives the
-  resource's existing jobs, so that a spec only depends on the loaded object. Drop the third
+- `c:Steward.Worker.spec/2` no longer receives the resource's existing jobs as third argument, so that a spec only depends on the loaded object. Drop the third
   argument from your workers' `spec` implementations. To run a job again, use
   `:steward_revision`.
 
@@ -40,8 +42,8 @@
   changes, so that `Steward.Controller.spec/2` can build the spec of a cancelled resource.
 
 - `Steward.Worker` schedules the resource's reconciliation a second after a job's run
-  instead of right away, so that it usually sees the job in its terminal state. In Oban's
-  `:manual` and `:inline` testing modes, it still schedules right away.
+  instead of right away, so that it usually sees the job in its terminal state. In tests, pass
+  `with_scheduled: true` to `Steward.Testing.reconcile/3` to reconcile such resources right away.
 
 - `:steward_unique_key` option of `Steward.Spec.schedule/4` is renamed to `:steward_key`.
 - The index added by `Steward.Migrations.add_index_to_oban_jobs/1` covers the new job meta.

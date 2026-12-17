@@ -2,7 +2,7 @@
 
 defmodule Steward.IntegrationTest do
   # Runs an order's whole lifecycle through real controller and worker modules, triggering
-  # reconciliation with `Steward.Testing.reconcile/2` and running jobs with `Oban.drain_queue/2`.
+  # reconciliation with `Steward.Testing.reconcile/3` and running jobs with `Oban.drain_queue/2`.
 
   use Steward.DataCase
   alias Steward.TestOban
@@ -82,7 +82,7 @@ defmodule Steward.IntegrationTest do
     :ok
   end
 
-  defp reconcile, do: Steward.Testing.reconcile(TestOban, TestSteward)
+  defp reconcile, do: Steward.Testing.reconcile(TestOban, TestSteward, with_scheduled: true)
   defp drain, do: Oban.drain_queue(TestOban, queue: :default, with_scheduled: true)
 
   defp place_order do
