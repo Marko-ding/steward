@@ -80,9 +80,13 @@ defmodule Steward.Worker do
   `c:Steward.Worker.perform/2` changes itself, like a timestamp it bumps: each run
   would then ask for the next one, forever.
 
-  While a job is pending, a changed revision is stored on the job: it loads the resource's
-  object when it runs, so it acts on the new data anyway. A revision changing while a job
-  executes leads to one more run after it finished. As `Steward.Worker` schedules a
+  While a job is pending (`scheduled`, `available` or `retryable`), reconciliation updates
+  it to match the spec: its args, options and revision. It loads the resource's object when
+  it runs, so it acts on the new data as well. Only `:scheduled_at` is left alone once the
+  job is due (`available` or `retryable`), as changing it wouldn't delay the job.
+
+  A revision changing while a job executes leads to one more run of the job: once the
+  executing job finished, a new job is inserted for its key. As `Steward.Worker` schedules a
   reconciliation when a job finishes, that run follows promptly. Should a reconciliation
   still see the job executing, it reconciles the resource again later, see the
   `:executing_recheck_interval` option of `Steward.Plugin`.
@@ -101,7 +105,7 @@ defmodule Steward.Worker do
 
   ## Changes outside of Steward
 
-  Scheduled jobs may be changed outside of Steward, e.g. rescheduled through Oban Web.
+  Pending jobs may be changed outside of Steward, e.g. rescheduled through Oban Web.
   Steward keeps such changes per field until the desired value for that field changes,
   i.e. until the spec asks for something new.
   """

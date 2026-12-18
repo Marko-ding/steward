@@ -157,38 +157,55 @@ defmodule Steward.Reconciliation.Plan do
     end
   end
 
-  # Returns the changes to apply to an existing job, or `:skip`.
+  # Returns the changes to apply to an existing pending job, or `:skip`.
   #
-  # Fields are only updated when scheduled. Fields changed outside of Steward are left alone,
-  # unless the desired value changed as well (see module comment). Fields Steward applied
-  # before but the spec no longer sets are reset to their defaults, e.g. `scheduled_at` to
-  # `now`. The changes include the job's meta with the new snapshot, if it changed.
+  # Fields changed outside of Steward are left alone, unless the desired value changed as
+  # well (see module comment). Fields Steward applied before but the spec no longer sets are
+  # reset to their defaults, e.g. `scheduled_at` to `now`. The changes include the job's meta
+  # with the new snapshot and revision, if they changed.
   #
-  # Other pending jobs only get the new revision: they load the resource's object when they
-  # run, so they act on the data the revision was computed from.
+  # Jobs that are already due (`available`, `retryable`) keep their `scheduled_at`: moving it
+  # wouldn't take them back to `scheduled`. Their snapshot keeps the `scheduled_at` applied
+  # before, so that a spec computing it anew each time doesn't rewrite the meta every time.
   @spec update(desired, Oban.Job.t()) :: {:ok, fields} | :skip
   @spec update(desired, Oban.Job.t(), DateTime.t()) :: {:ok, fields} | :skip
   def update(desired, job, now \\ DateTime.utc_now())
 
-  def update(desired, %Oban.Job{state: "scheduled"} = job, now) do
+  def update(desired, %Oban.Job{state: "scheduled"} = job, now),
+    do: update_fields(desired, job, @fields, now)
+
+  def update(desired, %Oban.Job{} = job, now) do
+    if pending?(job),
+      do: update_fields(desired, job, @fields -- [:scheduled_at], now),
+      else: :skip
+  end
+
+  defp update_fields(desired, job, fields, now) do
     live_fields = Map.take(job, @fields)
     live = snapshot(live_fields)
     applied = applied_snapshot(job) || %{}
+    new_applied = keep_applied(desired.snapshot, applied, @fields -- fields)
 
     changes =
       for {field, value} <- desired_fields(desired, applied, now),
+          field in fields,
           not same?(field, value, Map.fetch!(live_fields, field)),
           owned?(Atom.to_string(field), desired.snapshot, applied, live),
-          into: meta_changes(job, applied: desired.snapshot, revision: desired.revision),
+          into: meta_changes(job, applied: new_applied, revision: desired.revision),
           do: {field, value}
 
     if changes == %{}, do: :skip, else: {:ok, changes}
   end
 
-  def update(desired, %Oban.Job{} = job, _now) do
-    changes = if pending?(job), do: meta_changes(job, revision: desired.revision), else: %{}
-
-    if changes == %{}, do: :skip, else: {:ok, changes}
+  # The desired snapshot, with the given (unchanged) fields as they were applied before.
+  defp keep_applied(snapshot, applied, fields) do
+    for field <- fields, key = Atom.to_string(field), reduce: snapshot do
+      acc ->
+        case Map.fetch(applied, key) do
+          {:ok, value} -> Map.put(acc, key, value)
+          :error -> Map.delete(acc, key)
+        end
+    end
   end
 
   # The desired fields, plus the defaults of fields that the applied snapshot holds but the

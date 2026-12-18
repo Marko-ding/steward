@@ -299,7 +299,7 @@ defmodule Steward.Reconciliation.PlanTest do
       assert scheduled_at == desired.fields.scheduled_at
     end
 
-    for state <- ~w[available retryable executing completed] do
+    for state <- ~w[executing completed] do
       test "doesn't change fields of #{state} jobs" do
         desired = desired(%{"v" => 2})
 
@@ -317,12 +317,44 @@ defmodule Steward.Reconciliation.PlanTest do
     end
 
     for state <- ~w[available retryable] do
-      test "only stores a new revision on #{state} jobs" do
-        existing = applied(desired(%{"v" => 1}, steward_revision: 1), %{state: unquote(state)})
-        desired = desired(%{"v" => 2}, steward_revision: 2)
+      test "changes all fields but scheduled_at of #{state} jobs" do
+        previous =
+          desired(%{"v" => 1}, priority: 0, scheduled_at: @scheduled_at, steward_revision: 1)
 
-        assert Plan.update(desired, existing) ==
-                 {:ok, %{meta: Map.put(existing.meta, "steward_revision", hash(2))}}
+        existing = applied(previous, %{state: unquote(state)})
+        later = DateTime.add(@scheduled_at, 1, :hour)
+
+        desired =
+          desired(%{"v" => 2},
+            priority: 3,
+            queue: :other,
+            scheduled_at: later,
+            steward_revision: 2
+          )
+
+        assert {:ok, changes} = Plan.update(desired, existing)
+        assert Map.delete(changes, :meta) == Map.take(desired.fields, [:args, :priority, :queue])
+        assert changes.meta["steward_revision"] == hash(2)
+
+        # The snapshot keeps the scheduled_at applied before, so the job is left alone after.
+        assert changes.meta["steward_applied"] ==
+                 Map.put(desired.snapshot, "scheduled_at", previous.snapshot["scheduled_at"])
+
+        updated = struct!(existing, changes)
+        assert Plan.update(desired, updated) == :skip
+      end
+
+      test "doesn't reset scheduled_at of #{state} jobs" do
+        existing = applied(desired(%{}, scheduled_at: @scheduled_at), %{state: unquote(state)})
+
+        assert Plan.update(desired(), existing, DateTime.add(@scheduled_at, 1, :day)) == :skip
+      end
+
+      test "keeps fields of #{state} jobs changed outside of Steward" do
+        desired = desired(%{}, priority: 1)
+        existing = applied(desired, %{state: unquote(state), priority: 9})
+
+        assert Plan.update(desired, existing) == :skip
       end
     end
 
